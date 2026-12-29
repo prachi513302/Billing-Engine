@@ -48,6 +48,12 @@ import {
   AdminDashboardService,
   createAdminDashboardService,
 } from './modules/admin-dashboard/admin-dashboard.service';
+import { createBusinessDashboardRepository } from './modules/dashboard/dashboard.repository';
+import { createBusinessDashboardRouter } from './modules/dashboard/dashboard.routes';
+import {
+  BusinessDashboardService,
+  createBusinessDashboardService,
+} from './modules/dashboard/dashboard.service';
 import { createReportRepository } from './modules/reports/repositories/report.repository';
 import { createReportRouter } from './modules/reports/routes/report.routes';
 import {
@@ -95,6 +101,7 @@ export interface CreateAppOptions {
   database?: AuthDatabase;
   postgresPool?: Pool | null;
   adminDashboardService?: AdminDashboardService;
+  businessDashboardService?: BusinessDashboardService;
   adminBusinessesService?: AdminBusinessesService;
   adminPlansService?: AdminPlansService;
   adminNotificationsService?: AdminNotificationsService;
@@ -196,6 +203,18 @@ export function createApp(options: CreateAppOptions = {}): Application {
   const adminDashboardRouter = createAdminDashboardRouter(adminDashboardService, tokenService);
   app.use('/api/admin/dashboard', adminDashboardRouter);
   app.use('/api/v1/admin/dashboard', adminDashboardRouter);
+
+  // Business Dashboard API (strictly scoped to authenticated req.auth.businessId)
+  const businessDashboardService =
+    options.businessDashboardService ??
+    createBusinessDashboardService(createBusinessDashboardRepository(pgPool));
+  const businessDashboardRouter = createBusinessDashboardRouter(
+    businessDashboardService,
+    tokenService,
+    db,
+  );
+  app.use('/api/business/dashboard', businessDashboardRouter);
+  app.use('/api/v1/business/dashboard', businessDashboardRouter);
 
   // Super Admin Business Management API (mounted at both requested path and /api/v1 alias)
   const adminBusinessesService =
