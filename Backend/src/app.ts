@@ -95,6 +95,9 @@ import {
   PasswordService,
   defaultPasswordService,
 } from './modules/auth/services/password.service';
+import { createBusinessSettingsRepository } from './modules/business-settings/business-settings.repository';
+import { createBusinessSettingsRouter } from './modules/business-settings/business-settings.routes';
+import { createBusinessSettingsService } from './modules/business-settings/business-settings.service';
 import { createTokenService } from './modules/auth/services/token.service';
 
 export interface CreateAppOptions {
@@ -215,6 +218,20 @@ export function createApp(options: CreateAppOptions = {}): Application {
   );
   app.use('/api/business/dashboard', businessDashboardRouter);
   app.use('/api/v1/business/dashboard', businessDashboardRouter);
+
+  // Business Panel settings (own business and own password only)
+  const businessSettingsRouter = createBusinessSettingsRouter(
+    createBusinessSettingsService(
+      createBusinessSettingsRepository(pgPool),
+      db,
+      tokenService,
+      passwordService,
+    ),
+    tokenService,
+    db,
+  );
+  app.use('/api/business/settings', businessSettingsRouter);
+  app.use('/api/v1/business/settings', businessSettingsRouter);
 
   // Super Admin Business Management API (mounted at both requested path and /api/v1 alias)
   const adminBusinessesService =
