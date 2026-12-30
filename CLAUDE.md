@@ -31,8 +31,8 @@ npm run test:e2e             # single: npx playwright test tests/auth/login.spec
 
 Current limitations:
 
-- `Backend/tests/` does not exist, so `npm test` exits 1 with "No test files found". Vitest only picks up `tests/**/*.test.ts`.
-- `npm start` fails: `tsc` emits extensionless ESM imports (`module: preserve`) that Node cannot resolve. Use `npm run dev`.
+- Vitest only picks up `tests/**/*.test.ts`. The billing integration tests are skipped unless `TEST_DATABASE_URL` points at a disposable database whose name contains "test" or "audit".
+- `npm run build` uses `tsconfig.build.json` (CommonJS, without the unused `src/prisma`) so that `npm start` can run `dist/`.
 - `npm run lint` in Frontend has no ESLint install or config behind it (`next lint` prompts interactively). Use `typecheck`.
 - Playwright starts no servers. Run both apps first, and seed the admin the specs expect through `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` (credentials are hardcoded at the top of each spec).
 

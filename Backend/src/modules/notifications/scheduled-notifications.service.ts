@@ -10,6 +10,10 @@ import {
   renderBrandedEmail,
 } from './notification-templates';
 import {
+  applyDueSubscriptionChanges,
+  expireEndedSubscriptions,
+} from '../subscription/subscription.lifecycle';
+import {
   NotificationService,
   defaultNotificationService,
 } from './notification.service';
@@ -104,6 +108,9 @@ export async function runAllScheduledNotificationScans(
     logger.warn('PostgreSQL pool unavailable; skipping scheduled notification scan');
     return result;
   }
+
+  // Runs before the scans so they see current statuses, plans and amounts.
+  await applyDueSubscriptionChanges(pool);
 
   // Schedule future reminders and cancel outdated ones; the windows below send what is due now.
   await reconcileReminders({ pool, notificationService }).catch((err) => {
@@ -238,8 +245,7 @@ export async function runAllScheduledNotificationScans(
         AND b.email IS NOT NULL
         AND b.email <> ''
     ) sub
-    WHERE expiry_at IS NOT NULL
-      AND (expiry_at AT TIME ZONE '${tz}')::date <= (NOW() AT TIME ZONE '${tz}')::date
+    WHERE expiry_at IS NOT NULL AND expiry_at <= NOW()
   `);
 
   for (const row of expiredRes.rows) {
@@ -475,6 +481,9 @@ export async function runAllScheduledNotificationScans(
     }
   }
 
+  // Last, so the "expired" notices above are queued while the status is still ACTIVE.
+  await expireEndedSubscriptions(pool);
+
   logger.info(result, 'Completed scheduled notification scan');
   return result;
 }
@@ -501,7 +510,7 @@ export async function sendDailyBusinessSummary(
       SELECT
         COUNT(*) FILTER (WHERE status = 'SUCCESS')::int AS success_cnt,
         COUNT(*) FILTER (WHERE status = 'FAILED')::int AS failed_cnt,
-        COALESCE(SUM(amount) FILTER (WHERE status = 'SUCCESS'), 0)::text AS revenue
+        COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE status = 'SUCCESS'), 0)::text AS revenue
       FROM payments
       WHERE (created_at AT TIME ZONE '${tz}')::date = ((NOW() AT TIME ZONE '${tz}')::date - 1)
       `,
@@ -559,7 +568,7 @@ export async function sendWeeklyRevenueSummary(
       SELECT
         COUNT(*) FILTER (WHERE status = 'SUCCESS')::int AS success_cnt,
         COUNT(*) FILTER (WHERE status = 'FAILED')::int AS failed_cnt,
-        COALESCE(SUM(amount) FILTER (WHERE status = 'SUCCESS'), 0)::text AS revenue
+        COALESCE(SUM(amount) FILTER (WHERE status IN ('SUCCESS', 'REFUNDED')), 0)::text AS revenue
       FROM payments
       WHERE created_at >= NOW() - INTERVAL '7 days'
       `,

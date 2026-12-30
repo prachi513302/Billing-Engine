@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
 import type { AuthDatabase } from './database';
+import { generateUniqueBusinessSlug } from '../modules/storefront/slug.utils';
 
 interface Queryable {
   query<T extends QueryResultRow = QueryResultRow>(
@@ -53,6 +54,7 @@ function mapUserRow(row: QueryResultRow) {
 function mapBusinessRow(row: QueryResultRow) {
   return {
     id: row.id as string,
+    slug: (row.slug as string | null) ?? null,
     name: row.name as string,
     email: row.email as string,
     phone: row.phone as string,
@@ -62,7 +64,23 @@ function mapBusinessRow(row: QueryResultRow) {
     city: row.city as string,
     address: row.address as string,
     gstin: (row.gstin as string | null) ?? null,
+    razorpayAccountId: (row.razorpay_account_id as string | null) ?? null,
+    razorpayAccountStatus: (row.razorpay_account_status as string | null) ?? null,
+    razorpayOnboardingStatus:
+      (row.razorpay_onboarding_status as string | null) ?? 'NOT_STARTED',
+    razorpayReferenceId:
+    (row.razorpay_reference_id as string | null) ?? null,
     status: row.status as 'ACTIVE' | 'PENDING_VERIFICATION' | 'SUSPENDED',
+    isPublicWebsiteEnabled: row.is_public_website_enabled !== false,
+    logoUrl: (row.logo_url as string | null) ?? null,
+    bannerUrl: (row.banner_url as string | null) ?? null,
+    tagline: (row.tagline as string | null) ?? null,
+    description: (row.description as string | null) ?? null,
+    mission: (row.mission as string | null) ?? null,
+    vision: (row.vision as string | null) ?? null,
+    workingHours: (row.working_hours as string | null) ?? null,
+    socialLinks: (row.social_links as Record<string, string> | null) ?? {},
+    whyChooseUs: Array.isArray(row.why_choose_us) ? row.why_choose_us : [],
     createdAt: toDate(row.created_at) ?? new Date(),
     updatedAt: toDate(row.updated_at) ?? new Date(),
   };
@@ -226,10 +244,11 @@ function buildAdapter(executor: Queryable, rootPool: Pool): AuthDatabase {
       const params: unknown[] = [user.id];
       let sql = `
         SELECT bm.*,
-               b.id AS b_id, b.name AS b_name, b.email AS b_email, b.phone AS b_phone,
+               b.id AS b_id, b.slug AS b_slug, b.name AS b_name, b.email AS b_email, b.phone AS b_phone,
                b.business_type AS b_business_type, b.country AS b_country,
                b.state AS b_state, b.city AS b_city, b.address AS b_address,
                b.gstin AS b_gstin, b.status AS b_status,
+               b.is_public_website_enabled AS b_is_public_website_enabled,
                b.created_at AS b_created_at, b.updated_at AS b_updated_at
         FROM business_members bm
         JOIN businesses b ON b.id = bm.business_id
@@ -252,6 +271,7 @@ function buildAdapter(executor: Queryable, rootPool: Pool): AuthDatabase {
           ? {
               business: mapBusinessRow({
                 id: r.b_id,
+                slug: r.b_slug,
                 name: r.b_name,
                 email: r.b_email,
                 phone: r.b_phone,
@@ -262,6 +282,7 @@ function buildAdapter(executor: Queryable, rootPool: Pool): AuthDatabase {
                 address: r.b_address,
                 gstin: r.b_gstin,
                 status: r.b_status,
+                is_public_website_enabled: r.b_is_public_website_enabled,
                 created_at: r.b_created_at,
                 updated_at: r.b_updated_at,
               }),
@@ -403,6 +424,36 @@ function buildAdapter(executor: Queryable, rootPool: Pool): AuthDatabase {
         if (res.rows.length === 0) return null;
         return mapBusinessRow(res.rows[0]);
       },
+            
+updateRazorpayRoute: async ({ where, data }) => {
+  const res = await executor.query(
+    `
+    UPDATE businesses
+    SET
+      razorpay_account_id = $1,
+      razorpay_account_status = $2,
+      razorpay_onboarding_status = $3,
+      razorpay_reference_id = $4,
+      updated_at = NOW()
+    WHERE id = $5
+    RETURNING *
+    `,
+    [
+      data.razorpayAccountId,
+      data.razorpayAccountStatus,
+      data.razorpayOnboardingStatus,
+      data.razorpayReferenceId ?? null,
+      where.id,
+    ],
+  );
+
+  if (res.rows.length === 0) {
+    throw new Error('Business not found');
+  }
+
+  return mapBusinessRow(res.rows[0]);
+},
+
 
       // Case and extra spaces are ignored, so "Acme  Ltd" matches "acme ltd".
       findByNameOrEmail: async ({ name, email }) => {
@@ -425,21 +476,32 @@ function buildAdapter(executor: Queryable, rootPool: Pool): AuthDatabase {
       create: async ({ data }) => {
         const id = data.id ?? crypto.randomUUID();
         const now = new Date();
+        const slug =
+          typeof data.slug === 'string' && data.slug.trim()
+            ? data.slug.trim().toLowerCase()
+            : await generateUniqueBusinessSlug(data.name, async (candidate) => {
+                const existing = await executor.query(
+                  'SELECT 1 FROM businesses WHERE LOWER(slug) = $1 LIMIT 1',
+                  [candidate],
+                );
+                return existing.rows.length > 0;
+              });
         const res = await executor.query(
           `
           INSERT INTO businesses (
-            id, name, email, phone, business_type,
+            id, slug, name, email, phone, business_type,
             country, state, city, address, gstin,
-            status, created_at, updated_at
+            status, is_public_website_enabled, created_at, updated_at
           ) VALUES (
-            $1, $2, $3, $4, $5,
-            $6, $7, $8, $9, $10,
-            $11, $12, $12
+            $1, $2, $3, $4, $5, $6,
+            $7, $8, $9, $10, $11,
+            $12, $13, $14, $14
           )
           RETURNING *
           `,
           [
             id,
+            slug,
             data.name,
             data.email,
             data.phone,
@@ -450,11 +512,32 @@ function buildAdapter(executor: Queryable, rootPool: Pool): AuthDatabase {
             data.address,
             data.gstin ?? null,
             data.status ?? 'ACTIVE',
+            data.isPublicWebsiteEnabled ?? true,
             now,
           ],
         );
         return mapBusinessRow(res.rows[0]);
       },
+      claimRazorpayRouteCreation: async ({ where }) => {
+  const res = await executor.query(
+    `
+    UPDATE businesses
+    SET
+      razorpay_onboarding_status = 'CREATING',
+      updated_at = NOW()
+    WHERE id = $1
+      AND razorpay_account_id IS NULL
+      AND (
+        razorpay_onboarding_status IS NULL
+        OR razorpay_onboarding_status = 'NOT_STARTED'
+      )
+    RETURNING id
+    `,
+    [where.id],
+  );
+
+  return res.rows.length > 0;
+},
     },
 
     businessMember: {
@@ -1098,6 +1181,31 @@ export async function initializePostgresSchema(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_subscription_cancellations_sub_id ON subscription_cancellations(subscription_id, requested_date DESC);
     CREATE INDEX IF NOT EXISTS idx_subscription_cancellations_status ON subscription_cancellations(status);
 
+    CREATE TABLE IF NOT EXISTS payments (
+      id UUID PRIMARY KEY,
+      transaction_id VARCHAR(100) NOT NULL UNIQUE,
+      business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      subscription_id UUID REFERENCES subscriptions(id) ON DELETE SET NULL,
+      plan_name VARCHAR(100) NOT NULL,
+      amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+      currency VARCHAR(10) NOT NULL DEFAULT 'INR',
+      status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+      paid_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_payments_business_id ON payments(business_id);
+    CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status);
+    CREATE INDEX IF NOT EXISTS idx_payments_created_at ON payments(created_at DESC);
+
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS payment_method VARCHAR(50);
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS gateway_reference VARCHAR(160);
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS failure_reason TEXT;
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS refunded_amount NUMERIC(12, 2) NOT NULL DEFAULT 0;
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS refund_reason TEXT;
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMPTZ;
+
     CREATE TABLE IF NOT EXISTS invoice_settings (
       id VARCHAR(32) PRIMARY KEY,
       platform_business_name VARCHAR(160) NOT NULL DEFAULT 'BillSphere Billing Engine',
@@ -1279,31 +1387,6 @@ export async function initializePostgresSchema(pool: Pool): Promise<void> {
 
     CREATE INDEX IF NOT EXISTS idx_credit_note_items_cn_id ON credit_note_items(credit_note_id);
 
-    CREATE TABLE IF NOT EXISTS payments (
-      id UUID PRIMARY KEY,
-      transaction_id VARCHAR(100) NOT NULL UNIQUE,
-      business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
-      subscription_id UUID REFERENCES subscriptions(id) ON DELETE SET NULL,
-      plan_name VARCHAR(100) NOT NULL,
-      amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
-      currency VARCHAR(10) NOT NULL DEFAULT 'INR',
-      status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
-      paid_at TIMESTAMPTZ,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_payments_business_id ON payments(business_id);
-    CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status);
-    CREATE INDEX IF NOT EXISTS idx_payments_created_at ON payments(created_at DESC);
-
-    ALTER TABLE payments ADD COLUMN IF NOT EXISTS payment_method VARCHAR(50);
-    ALTER TABLE payments ADD COLUMN IF NOT EXISTS gateway_reference VARCHAR(160);
-    ALTER TABLE payments ADD COLUMN IF NOT EXISTS failure_reason TEXT;
-    ALTER TABLE payments ADD COLUMN IF NOT EXISTS refunded_amount NUMERIC(12, 2) NOT NULL DEFAULT 0;
-    ALTER TABLE payments ADD COLUMN IF NOT EXISTS refund_reason TEXT;
-    ALTER TABLE payments ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMPTZ;
-
     CREATE TABLE IF NOT EXISTS refunds (
       id UUID PRIMARY KEY,
       refund_number VARCHAR(60) NOT NULL UNIQUE,
@@ -1397,6 +1480,176 @@ export async function initializePostgresSchema(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_notifications_inbox
       ON notifications(recipient_email, created_at DESC)
       WHERE channel = 'IN_APP';
+
+    -- What a business offers to its own customers. Separate from plans/subscriptions,
+    -- which are what the platform sells to businesses.
+    CREATE TABLE IF NOT EXISTS business_offerings (
+      id UUID PRIMARY KEY,
+      business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      offering_type VARCHAR(20) NOT NULL CHECK (offering_type IN ('FREE_TRIAL', 'SUBSCRIPTION', 'ONE_TIME')),
+      name VARCHAR(160) NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      category VARCHAR(80),
+      features JSONB NOT NULL DEFAULT '[]'::jsonb,
+      image_url TEXT,
+      price NUMERIC(12, 2),
+      currency VARCHAR(10) NOT NULL DEFAULT 'INR',
+      billing_interval_unit VARCHAR(8) CHECK (billing_interval_unit IN ('MONTH', 'YEAR')),
+      billing_interval_count SMALLINT CHECK (billing_interval_count > 0),
+      trial_duration_days SMALLINT,
+      available_from DATE,
+      available_until DATE,
+      access_type VARCHAR(20) CHECK (access_type IN ('LIFETIME', 'FIXED_DURATION', 'SERVICE_DELIVERY')),
+      access_duration_days INT CHECK (access_duration_days > 0),
+      status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE', 'ARCHIVED')),
+      created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CHECK (offering_type <> 'FREE_TRIAL'
+             OR (price IS NULL AND trial_duration_days IS NOT NULL AND trial_duration_days = 14)),
+      CHECK (offering_type <> 'SUBSCRIPTION'
+             OR (price IS NOT NULL AND price > 0
+                 AND billing_interval_unit IS NOT NULL AND billing_interval_count IS NOT NULL)),
+      CHECK (offering_type <> 'ONE_TIME'
+             OR (price IS NOT NULL AND price > 0 AND access_type IS NOT NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_business_offerings_list
+      ON business_offerings(business_id, offering_type, created_at DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_business_offerings_name
+      ON business_offerings(business_id, offering_type, LOWER(name)) WHERE status <> 'ARCHIVED';
+
+    -- Earlier prices. Customer records added later must store their own agreed price.
+    CREATE TABLE IF NOT EXISTS business_offering_price_history (
+      id UUID PRIMARY KEY,
+      offering_id UUID NOT NULL REFERENCES business_offerings(id) ON DELETE CASCADE,
+      price NUMERIC(12, 2) NOT NULL,
+      currency VARCHAR(10) NOT NULL,
+      billing_interval_unit VARCHAR(8),
+      billing_interval_count SMALLINT,
+      changed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      replaced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_business_offering_price_history
+      ON business_offering_price_history(offering_id, replaced_at DESC);
+
+    -- Public Customer Website profile extensions on existing businesses table
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS slug VARCHAR(120);
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS is_public_website_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS logo_url TEXT;
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS banner_url TEXT;
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS tagline VARCHAR(200);
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS description TEXT;
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS mission TEXT;
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS vision TEXT;
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS working_hours TEXT;
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS social_links JSONB NOT NULL DEFAULT '{}'::jsonb;
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS why_choose_us JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+    -- Razorpay Route: Business Linked Account fields
+    ALTER TABLE businesses
+      ADD COLUMN IF NOT EXISTS razorpay_account_id TEXT;
+    ALTER TABLE businesses
+      ADD COLUMN IF NOT EXISTS razorpay_account_status VARCHAR(32);
+
+    ALTER TABLE businesses
+      ADD COLUMN IF NOT EXISTS razorpay_onboarding_status VARCHAR(32)
+      NOT NULL DEFAULT 'NOT_STARTED';
+
+    ALTER TABLE businesses
+      ADD COLUMN IF NOT EXISTS razorpay_reference_id VARCHAR(20);
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_businesses_razorpay_account_id
+      ON businesses(razorpay_account_id)
+      WHERE razorpay_account_id IS NOT NULL;
+
+    -- Backfill unique URL slugs for existing businesses without a slug
+    WITH normalized AS (
+      SELECT
+        id,
+        COALESCE(
+          NULLIF(
+            TRIM(BOTH '-' FROM LEFT(REGEXP_REPLACE(LOWER(TRIM(name)), '[^a-z0-9]+', '-', 'g'), 100)),
+            ''
+          ),
+          'business'
+        ) AS base_slug,
+        created_at
+      FROM businesses
+      WHERE slug IS NULL OR TRIM(slug) = ''
+    ),
+    ranked AS (
+      SELECT
+        n.id,
+        n.base_slug,
+        ROW_NUMBER() OVER (PARTITION BY n.base_slug ORDER BY n.created_at ASC, n.id ASC) AS rn,
+        EXISTS (SELECT 1 FROM businesses b2 WHERE LOWER(b2.slug) = n.base_slug) AS taken
+      FROM normalized n
+    )
+    UPDATE businesses b
+    SET slug = CASE
+      WHEN r.rn = 1 AND NOT r.taken THEN r.base_slug
+      ELSE r.base_slug || '-' || SUBSTRING(REPLACE(r.id::text, '-', ''), 1, 6)
+    END
+    FROM ranked r
+    WHERE b.id = r.id;
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_businesses_slug
+      ON businesses(LOWER(slug))
+      WHERE slug IS NOT NULL;
+
+    -- Per-business storefront customer directory links (keeps users table single-account
+    -- per email while allowing a customer to engage with multiple businesses cleanly).
+    CREATE TABLE IF NOT EXISTS storefront_customers (
+      id UUID PRIMARY KEY,
+      business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE', 'SUSPENDED')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (business_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_storefront_customers_business_id
+      ON storefront_customers(business_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_storefront_customers_user_id
+      ON storefront_customers(user_id);
+
+    -- Contact form inquiries submitted via a business's public customer website.
+    CREATE TABLE IF NOT EXISTS business_contact_submissions (
+      id UUID PRIMARY KEY,
+      business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      full_name VARCHAR(120) NOT NULL,
+      email VARCHAR(255) NOT NULL,
+      phone VARCHAR(32),
+      subject VARCHAR(160),
+      message TEXT NOT NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW', 'READ', 'ARCHIVED')),
+      ip_address VARCHAR(64),
+      user_agent VARCHAR(512),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_business_contact_submissions_biz_created
+      ON business_contact_submissions(business_id, created_at DESC);
+
+    -- Business-to-customer 14-day free trial activations (strictly separate from
+    -- platform subscriptions sold by BillSphere to businesses).
+    CREATE TABLE IF NOT EXISTS customer_offering_trials (
+      id UUID PRIMARY KEY,
+      business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      customer_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      offering_id UUID NOT NULL REFERENCES business_offerings(id) ON DELETE RESTRICT,
+      offering_name_snapshot VARCHAR(160) NOT NULL,
+      trial_days SMALLINT NOT NULL DEFAULT 14 CHECK (trial_days = 14),
+      started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      ends_at TIMESTAMPTZ NOT NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'EXPIRED', 'CONVERTED', 'CANCELLED')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (business_id, customer_user_id, offering_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_customer_offering_trials_lookup
+      ON customer_offering_trials(business_id, customer_user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_customer_offering_trials_status_ends
+      ON customer_offering_trials(status, ends_at);
   `);
 }
 

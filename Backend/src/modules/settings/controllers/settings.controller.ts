@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { sendSuccess } from '../../../utils/api-response';
 import { UnauthorizedError } from '../../../utils/app-error';
+import { clearAuthCookies } from '../../auth/utils/cookie.utils';
 import type { SettingsService } from '../services/settings.service';
 import {
   changePasswordSchema,
@@ -42,6 +43,7 @@ export function createSettingsController(service: SettingsService) {
       }
       const input = changePasswordSchema.parse(req.body);
       await service.changePassword(req.auth.userId, input);
+      clearAuthCookies(res);
       sendSuccess(res, 200, 'Password updated successfully.', null);
     },
   };

@@ -3,8 +3,12 @@ import ExcelJS from 'exceljs';
 import type { ExportFormat, ExportPayload } from '../report.types';
 import { formatDisplayDate } from './reportCalculations';
 
-function escapeCsvCell(value: string | number): string {
-  const str = String(value ?? '');
+export function escapeCsvCell(value: string | number): string {
+  let str = String(value ?? '');
+  // Text starting like a formula would be executed by spreadsheet apps.
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(str) && !/^-?\d+(\.\d+)?$/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

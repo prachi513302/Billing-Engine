@@ -5,6 +5,7 @@ import {
   authorizeRoles,
   createAuthenticateMiddleware,
 } from '../../auth/middlewares/auth.middleware';
+import { loginRateLimiter } from '../../auth/middlewares/rate-limit.middleware';
 import type { TokenService } from '../../auth/services/token.service';
 import { createSettingsController } from '../controllers/settings.controller';
 import type { SettingsService } from '../services/settings.service';
@@ -28,7 +29,7 @@ export function createSettingsRouter(
     asyncHandler(controller.updateProfile),
   );
 
-  router.put('/change-password', asyncHandler(controller.changePassword));
+  router.put('/change-password', loginRateLimiter, asyncHandler(controller.changePassword));
 
   return router;
 }

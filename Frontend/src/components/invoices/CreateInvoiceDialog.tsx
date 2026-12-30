@@ -1,9 +1,13 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus, Trash2, X } from 'lucide-react';
 import { useAdminBusinesses } from '@/hooks/admin/use-admin-businesses';
-import { useCreateInvoice, useInvoiceSubscriptionOptions } from '@/hooks/useInvoices';
+import {
+  useCreateInvoice,
+  useInvoiceSettings,
+  useInvoiceSubscriptionOptions,
+} from '@/hooks/useInvoices';
 import { extractAuthError } from '@/features/auth/utils/auth.utils';
 import type { InvoiceItemPayload, TaxType } from '@/types/invoice.types';
 import { formatInvoiceMoney } from '@/types/invoice.types';
@@ -37,12 +41,25 @@ export function CreateInvoiceDialog({
   const bizQuery = useAdminBusinesses({ page: 1, limit: 100 }, open);
   const subQuery = useInvoiceSubscriptionOptions(businessId || undefined, open && Boolean(businessId));
   const createMutation = useCreateInvoice();
+  const settingsQuery = useInvoiceSettings(open);
+  const defaultTaxRate = settingsQuery.data?.defaultTaxRate ?? 18;
+  const defaultsApplied = useRef(false);
 
   useEffect(() => {
     if (open) {
       setErrorMessage(null);
     }
   }, [open]);
+
+  // Start from the tax rate and payment terms saved in invoice settings.
+  useEffect(() => {
+    const settings = settingsQuery.data;
+    if (!settings || defaultsApplied.current) return;
+    defaultsApplied.current = true;
+    const due = new Date(Date.now() + settings.defaultPaymentTermsDays * 86_400_000);
+    setDueDate(due.toISOString().slice(0, 10));
+    setItems((prev) => prev.map((it) => ({ ...it, taxRate: settings.defaultTaxRate })));
+  }, [settingsQuery.data]);
 
   const previewTotals = useMemo(() => {
     let sub = 0;
@@ -82,7 +99,7 @@ export function CreateInvoiceDialog({
           quantity: 1,
           unitPrice: chosen.amount,
           discountAmount: 0,
-          taxRate: 18,
+          taxRate: defaultTaxRate,
         },
       ]);
     }
@@ -273,7 +290,7 @@ export function CreateInvoiceDialog({
                 onClick={() =>
                   setItems((prev) => [
                     ...prev,
-                    { name: '', description: '', quantity: 1, unitPrice: 0, discountAmount: 0, taxRate: 18 },
+                    { name: '', description: '', quantity: 1, unitPrice: 0, discountAmount: 0, taxRate: defaultTaxRate },
                   ])
                 }
                 className="inline-flex items-center gap-1 rounded-lg border border-[#DBEAFE] bg-[#EFF6FF] px-2.5 py-1 text-xs font-semibold text-[#2563EB]"

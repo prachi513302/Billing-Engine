@@ -268,13 +268,23 @@ export function createSubscriptionService(pool: Pool | null) {
                 'PAYMENT_NOT_VERIFIED',
               );
             }
+            if (await repo.isPaymentAlreadyUsed(payment, subscriptionId, client)) {
+              throw new ConflictError(
+                'This payment has already been used for a subscription.',
+                'PAYMENT_ALREADY_USED',
+              );
+            }
             verifiedPaymentId = String(payment.id);
           } else if (input.paymentId) {
             const payment = await repo.findVerifiedPayment(
               { paymentId: input.paymentId, businessId: input.businessId },
               client,
             );
-            if (payment && String(payment.status) === 'SUCCESS') {
+            if (
+              payment &&
+              String(payment.status) === 'SUCCESS' &&
+              !(await repo.isPaymentAlreadyUsed(payment, subscriptionId, client))
+            ) {
               verifiedPaymentId = String(payment.id);
             }
           }
@@ -491,7 +501,25 @@ export function createSubscriptionService(pool: Pool | null) {
             'PAYMENT_NOT_VERIFIED',
           );
         }
+        if (await repo.isPaymentAlreadyUsed(payment, id, client)) {
+          throw new ConflictError(
+            'This payment has already been used for a subscription.',
+            'PAYMENT_ALREADY_USED',
+          );
+        }
         verifiedPaymentId = String(payment.id);
+      }
+
+      // Reactivating an ended subscription starts a fresh period.
+      if (
+        isActivating &&
+        !isRenewing &&
+        input.endDate === undefined &&
+        prevEndDate &&
+        prevEndDate.getTime() <= Date.now()
+      ) {
+        nextEndDate = addBillingCycle(new Date(), billingCycle);
+        nextBillingDate = nextEndDate;
       }
 
       // Guard against duplicate renewal for the same billing period.
@@ -967,6 +995,11 @@ export function createSubscriptionService(pool: Pool | null) {
           WHERE id = $2
           `,
           [input.reason, id],
+        );
+        await client.query(
+          `UPDATE subscription_changes SET status = 'CANCELLED', updated_at = NOW()
+           WHERE subscription_id = $1 AND status = 'PENDING'`,
+          [id],
         );
       } else {
         await client.query(

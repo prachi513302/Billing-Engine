@@ -465,6 +465,7 @@ export function createSubscriptionRepository(pool: Pool | null) {
         SELECT * FROM payments
         WHERE id = $1 AND business_id = $2
         LIMIT 1
+        FOR UPDATE
         `,
         [params.paymentId, params.businessId],
       );
@@ -474,10 +475,15 @@ export function createSubscriptionRepository(pool: Pool | null) {
     if (params.subscriptionId) {
       const res = await db.query(
         `
-        SELECT * FROM payments
+        SELECT * FROM payments p
         WHERE subscription_id = $1 AND status = 'SUCCESS'
+          AND NOT EXISTS (
+            SELECT 1 FROM subscription_history h
+            WHERE h.new_values->>'verifiedPaymentId' = p.id::text
+          )
         ORDER BY COALESCE(paid_at, created_at) DESC
         LIMIT 1
+        FOR UPDATE
         `,
         [params.subscriptionId],
       );
@@ -485,6 +491,20 @@ export function createSubscriptionRepository(pool: Pool | null) {
     }
 
     return null;
+  }
+
+  /** A payment activates or renews one billing period only. */
+  async function isPaymentAlreadyUsed(
+    payment: QueryResultRow,
+    subscriptionId: string,
+    client: PoolClient,
+  ): Promise<boolean> {
+    if (payment.subscription_id && String(payment.subscription_id) !== subscriptionId) return true;
+    const res = await client.query(
+      `SELECT 1 FROM subscription_history WHERE new_values->>'verifiedPaymentId' = $1 LIMIT 1`,
+      [String(payment.id)],
+    );
+    return res.rows.length > 0;
   }
 
   async function linkPaymentToSubscription(
@@ -1309,6 +1329,7 @@ export function createSubscriptionRepository(pool: Pool | null) {
     findPlanRowById,
     mapPlanInfo,
     findVerifiedPayment,
+    isPaymentAlreadyUsed,
     linkPaymentToSubscription,
     listPaymentsForSubscription,
     listInvoicesForSubscription,

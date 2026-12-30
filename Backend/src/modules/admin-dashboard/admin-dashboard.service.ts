@@ -163,7 +163,7 @@ export function createAdminDashboardService(pool: Pool | null) {
       pool.query(`
         SELECT
           COALESCE(
-            SUM(amount) FILTER (WHERE status = 'SUCCESS'),
+            SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE status = 'SUCCESS'),
             0
           ) AS total_revenue,
           COUNT(*) FILTER (WHERE status = 'PENDING')::int AS pending_payments,
@@ -218,7 +218,7 @@ export function createAdminDashboardService(pool: Pool | null) {
         )
         SELECT
           b.bucket_date,
-          COALESCE(SUM(p.amount), 0) AS revenue
+          COALESCE(SUM(p.amount - COALESCE(p.refunded_amount, 0)), 0) AS revenue
         FROM buckets b
         LEFT JOIN payments p
           ON p.status = 'SUCCESS'
@@ -277,7 +277,7 @@ export function createAdminDashboardService(pool: Pool | null) {
       )
       SELECT
         b.bucket_date,
-        COALESCE(SUM(p.amount), 0) AS revenue
+        COALESCE(SUM(p.amount - COALESCE(p.refunded_amount, 0)), 0) AS revenue
       FROM buckets b
       LEFT JOIN payments p
         ON p.status = 'SUCCESS'

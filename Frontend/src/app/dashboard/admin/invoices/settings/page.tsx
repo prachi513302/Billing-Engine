@@ -43,7 +43,7 @@ function SettingsContent({ isAuthorized }: { isAuthorized: boolean }) {
         nextInvoiceSequence: Number(form.nextInvoiceSequence) || 1,
         nextCreditNoteSequence: Number(form.nextCreditNoteSequence) || 1,
         defaultCurrency: form.defaultCurrency,
-        defaultPaymentTermsDays: Number(form.defaultPaymentTermsDays) || 15,
+        defaultPaymentTermsDays: Number(form.defaultPaymentTermsDays ?? 15),
         defaultTaxRate: Number(form.defaultTaxRate) || 0,
         bankDetails: form.bankDetails || null,
         paymentInstructions: form.paymentInstructions || null,

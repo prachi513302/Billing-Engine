@@ -633,6 +633,7 @@ export function createReportRepository(pool: Pool | null) {
         SELECT
           COUNT(*)::int AS transaction_count,
           COALESCE(SUM(p.amount), 0) AS total_collected,
+          COALESCE(SUM(p.refunded_amount), 0) AS partial_refunds,
           COALESCE(SUM(p.amount) FILTER (WHERE p.subscription_id IS NOT NULL), 0) AS subscription_revenue,
           COALESCE(SUM(p.amount) FILTER (
             WHERE DATE_TRUNC('month', COALESCE(p.paid_at, p.created_at) AT TIME ZONE 'UTC') = DATE_TRUNC('month', NOW() AT TIME ZONE 'UTC')
@@ -813,7 +814,12 @@ export function createReportRepository(pool: Pool | null) {
       `,
       refundedPayParams,
     );
-    const combinedRefunds = toNumber(totalRefunds + toNumber(refundedPayRes.rows[0]?.refunded_pay_amount));
+    // Fully refunded payments are already absent from the collected total, so only
+    // partial refunds (and credit notes) are deducted to get the net figure.
+    const partialRefunds = toNumber(s.partial_refunds);
+    const combinedRefunds = toNumber(
+      totalRefunds + partialRefunds + toNumber(refundedPayRes.rows[0]?.refunded_pay_amount),
+    );
 
     const refundMap = new Map<string, number>();
     for (const r of refundTrendRes.rows) {
@@ -863,7 +869,7 @@ export function createReportRepository(pool: Pool | null) {
           toNumber(g.previous_revenue),
         ),
         totalRefundAmount: combinedRefunds,
-        netCollectedRevenue: toNumber(Math.max(totalCollected - combinedRefunds, 0)),
+        netCollectedRevenue: toNumber(Math.max(totalCollected - totalRefunds - partialRefunds, 0)),
         subscriptionRevenue: toNumber(s.subscription_revenue),
         invoiceCollections: toNumber(invoiceAllocRes.rows[0]?.invoice_collections),
         transactionCount: toInt(s.transaction_count),
@@ -1108,7 +1114,8 @@ export function createReportRepository(pool: Pool | null) {
             COUNT(*) FILTER (WHERE p.status = 'PENDING')::int AS pending_payments,
             COUNT(*) FILTER (WHERE p.status = 'REFUNDED')::int AS refunded_payments,
             COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'SUCCESS'), 0) AS total_successful_amount,
-            COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'REFUNDED'), 0) AS refunded_pay_amount
+            COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'REFUNDED'), 0) AS refunded_pay_amount,
+            COALESCE(SUM(p.refunded_amount) FILTER (WHERE p.status = 'SUCCESS'), 0) AS partial_refunds
           FROM payments p
           ${PAYMENT_CUSTOMER_JOIN}
           ${whereSql}
@@ -1239,7 +1246,9 @@ export function createReportRepository(pool: Pool | null) {
         refundedPayments: toInt(s.refunded_payments),
         totalSuccessfulAmount: toNumber(s.total_successful_amount),
         totalRefundAmount: toNumber(
-          toNumber(s.refunded_pay_amount) + toNumber(creditNoteRes.rows[0]?.credit_refunds),
+          toNumber(s.refunded_pay_amount) +
+            toNumber(s.partial_refunds) +
+            toNumber(creditNoteRes.rows[0]?.credit_refunds),
         ),
         paymentSuccessRate: calculateSuccessRate(successfulPayments, totalTransactions),
         currency: 'INR',

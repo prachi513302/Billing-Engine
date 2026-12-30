@@ -40,6 +40,35 @@ export function errorMiddleware(
     return;
   }
 
+  if ((err as { type?: string } | null)?.type === 'entity.too.large') {
+    res.status(413).json({
+      success: false,
+      message: 'Request body is too large.',
+      code: 'PAYLOAD_TOO_LARGE',
+    });
+    return;
+  }
+
+  // PostgreSQL "invalid text representation": a malformed id or value reached a query.
+  if ((err as { code?: unknown } | null)?.code === '22P02') {
+    res.status(400).json({
+      success: false,
+      message: 'The request contains an invalid identifier or value.',
+      code: 'INVALID_INPUT',
+    });
+    return;
+  }
+
+  // PostgreSQL unique violation: a concurrent request created the same record first.
+  if ((err as { code?: unknown } | null)?.code === '23505') {
+    res.status(409).json({
+      success: false,
+      message: 'A record with these details already exists.',
+      code: 'DUPLICATE_RECORD',
+    });
+    return;
+  }
+
   if (err instanceof MulterError) {
     const isTooLarge = err.code === 'LIMIT_FILE_SIZE';
     res.status(isTooLarge ? 413 : 400).json({

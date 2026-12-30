@@ -1,8 +1,11 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { Eye, EyeOff, KeyRound, Loader2, Lock } from 'lucide-react';
 import { apiRequest } from '@/lib/api-client';
+import { useAuthStore } from '@/features/auth/store/auth.store';
 import { extractAuthError } from '@/features/auth/utils/auth.utils';
 import type { ChangePasswordPayload, SettingsToast } from '../types/settings.types';
 
@@ -70,6 +73,9 @@ function PasswordField({
 }
 
 export function ChangePasswordForm({ onNotify }: ChangePasswordFormProps) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const clearSession = useAuthStore((s) => s.clearSession);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
@@ -123,7 +129,13 @@ export function ChangePasswordForm({ onNotify }: ChangePasswordFormProps) {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
-      onNotify({ type: 'success', message: 'Password updated successfully.' });
+      onNotify({ type: 'success', message: 'Password updated. Please sign in again.' });
+      // The server has ended every session, so sign out here too once the message is seen.
+      window.setTimeout(() => {
+        clearSession();
+        queryClient.clear();
+        router.replace('/login');
+      }, 1500);
     } catch (err) {
       const { message, fieldErrors: serverErrors } = extractAuthError(err);
       setFieldErrors(serverErrors);

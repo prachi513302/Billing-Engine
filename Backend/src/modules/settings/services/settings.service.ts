@@ -7,6 +7,7 @@ import {
   PasswordService,
   defaultPasswordService,
 } from '../../auth/services/password.service';
+import type { TokenService } from '../../auth/services/token.service';
 import type {
   AdminProfileDto,
   SettingsRepository,
@@ -23,6 +24,7 @@ import type {
 export function createSettingsService(
   repository: SettingsRepository,
   passwordService: PasswordService = defaultPasswordService,
+  tokenService?: TokenService,
 ) {
   async function getProfile(userId: string): Promise<AdminProfileDto> {
     const profile = await repository.getAdminProfile(userId);
@@ -99,6 +101,8 @@ export function createSettingsService(
 
     const newHash = await passwordService.hash(input.newPassword);
     await repository.updateAdminPassword(userId, newHash);
+    // Sign out every session, so a stolen refresh token stops working.
+    await tokenService?.revokeAllUserTokens(userId, 'PASSWORD_CHANGE');
   }
 
   return {

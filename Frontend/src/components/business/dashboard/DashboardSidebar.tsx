@@ -40,7 +40,7 @@ const BUSINESS_NAV_ITEMS: Array<{
   { label: 'Invoices', href: '/dashboard/business/invoices', icon: FileText },
   { label: 'Payments Management', href: '/dashboard/business/payments', icon: CreditCard },
   { label: 'Customers Management', href: '/dashboard/business/customers', icon: Users },
-  { label: 'Product Services & Subscription', href: '/pricing', icon: Repeat },
+  { label: 'Product Services & Subscription', href: '/dashboard/business/offerings', icon: Repeat },
   { label: 'Business Settings', href: '/dashboard/business/settings', icon: Settings },
 ];
 
@@ -142,7 +142,7 @@ export function DashboardSidebar({
               const Icon = item.icon;
               const isActive = item.exact
                 ? pathname === item.href
-                : item.href !== '/pricing' && pathname.startsWith(item.href);
+                : pathname.startsWith(item.href);
 
               return (
                 <Link

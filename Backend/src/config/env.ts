@@ -11,6 +11,11 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().min(1).default('http://localhost:3000'),
   FRONTEND_URL: z.string().url().default('http://localhost:3000'),
 
+  // Razorpay payment integration
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+
   REDIS_URL: z.string().default('redis://localhost:6379'),
   ENABLE_REDIS: z
     .string()
@@ -83,9 +88,21 @@ const envSchema = z.object({
 
   SEED_ADMIN_EMAIL: z.string().email().optional(),
   SEED_ADMIN_PASSWORD: z.string().min(1).optional(),
-  SEED_ADMIN_NAME: z.string().default('BillSphere Admin'),
-  SEED_ADMIN_PHONE: z.string().default('+91 90000 00000'),
+  SEED_ADMIN_NAME: z.string().default('BillSphere'),
+  SEED_ADMIN_PHONE: z.string().default('+91 97125896586'),
 }).superRefine((data, ctx) => {
+
+  const hasRazorpayKeyId = Boolean(data.RAZORPAY_KEY_ID?.trim());
+  const hasRazorpayKeySecret = Boolean(data.RAZORPAY_KEY_SECRET?.trim());
+
+  if (hasRazorpayKeyId !== hasRazorpayKeySecret) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['RAZORPAY_KEY_SECRET'],
+      message: 'RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be configured together.',
+    });
+  }
+
   const hasUser = Boolean(data.SMTP_USER?.trim());
   const hasPass = Boolean(data.SMTP_PASS?.trim());
   const hasHost = Boolean((data.SMTP_HOST || data.SMTP_SERVER)?.trim());

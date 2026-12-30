@@ -1,3 +1,4 @@
+
 import express, { Application } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -13,6 +14,7 @@ import { env, isTest } from './config/env';
 import { logger } from './config/logger';
 import { errorMiddleware } from './middlewares/error.middleware';
 import { notFoundMiddleware } from './middlewares/not-found.middleware';
+import { ForbiddenError } from './utils/app-error';
 import {
   createAdminBusinessesRouter,
 } from './modules/admin/businesses/businesses.routes';
@@ -99,6 +101,16 @@ import { createBusinessSettingsRepository } from './modules/business-settings/bu
 import { createBusinessSettingsRouter } from './modules/business-settings/business-settings.routes';
 import { createBusinessSettingsService } from './modules/business-settings/business-settings.service';
 import { createTokenService } from './modules/auth/services/token.service';
+import { createOfferingsRepository } from './modules/offerings/offerings.repository';
+import { createOfferingsRouter } from './modules/offerings/offerings.routes';
+import { createOfferingsService } from './modules/offerings/offerings.service';
+import { createStorefrontRepository } from './modules/storefront/storefront.repository';
+import { createStorefrontRouter } from './modules/storefront/storefront.routes';
+import {
+  StorefrontService,
+  createStorefrontService,
+} from './modules/storefront/storefront.service';
+import { createRazorpayRouteRouter } from './modules/razorpay-route/razorpay-route.routes';
 
 export interface CreateAppOptions {
   database?: AuthDatabase;
@@ -114,6 +126,7 @@ export interface CreateAppOptions {
   settingsService?: SettingsService;
   paymentService?: PaymentService;
   refundService?: RefundService;
+  storefrontService?: StorefrontService;
   passwordService?: PasswordService;
   emailService?: EmailService;
   googleOAuthService?: GoogleOAuthService;
@@ -121,11 +134,17 @@ export interface CreateAppOptions {
 
 export function createApp(options: CreateAppOptions = {}): Application {
   const app = express();
+
   const db = options.database ?? defaultDatabase;
-  const pgPool = options.postgresPool !== undefined ? options.postgresPool : defaultPostgresPool;
+  const pgPool =
+    options.postgresPool !== undefined
+      ? options.postgresPool
+      : defaultPostgresPool;
+
   const passwordService = options.passwordService ?? defaultPasswordService;
   const emailService = options.emailService ?? defaultEmailService;
-  const googleOAuthService = options.googleOAuthService ?? defaultGoogleOAuthService;
+  const googleOAuthService =
+    options.googleOAuthService ?? defaultGoogleOAuthService;
 
   const allowedOrigins = env.CORS_ORIGIN.split(',')
     .map((origin) => origin.trim())
@@ -133,6 +152,7 @@ export function createApp(options: CreateAppOptions = {}): Application {
 
   app.disable('x-powered-by');
   app.use(helmet());
+
   app.use(
     cors({
       origin: (origin, callback) => {
@@ -140,10 +160,15 @@ export function createApp(options: CreateAppOptions = {}): Application {
           callback(null, true);
           return;
         }
-        callback(new Error('Origin not allowed by CORS policy.'));
+
+        callback(
+          new ForbiddenError(
+            'Origin not allowed by CORS policy.',
+            'CORS_ORIGIN_DENIED',
+          ),
+        );
       },
       credentials: true,
-      // Lets the browser read the server's filename on file downloads.
       exposedHeaders: ['Content-Disposition'],
     }),
   );
@@ -163,7 +188,7 @@ export function createApp(options: CreateAppOptions = {}): Application {
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   app.use(cookieParser());
 
-  // Serve validated local image uploads (profile photos & platform logos)
+  // Serve validated local image uploads
   app.use(
     '/uploads',
     (_req, res, next) => {
@@ -171,7 +196,10 @@ export function createApp(options: CreateAppOptions = {}): Application {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       next();
     },
-    express.static(UPLOADS_ROOT_DIR, { fallthrough: true, dotfiles: 'ignore' }),
+    express.static(UPLOADS_ROOT_DIR, {
+      fallthrough: true,
+      dotfiles: 'ignore',
+    }),
   );
 
   // Health check
@@ -186,8 +214,18 @@ export function createApp(options: CreateAppOptions = {}): Application {
 
   // Auth module composition
   const tokenService = createTokenService(db);
+
+  // Business Razorpay Route linked-account onboarding
+  const razorpayRouteRouter = createRazorpayRouteRouter(
+    tokenService,
+    db,
+  );
+
+  app.use('/api/business/razorpay', razorpayRouteRouter);
+
   const authService = createAuthService(db, passwordService, tokenService);
   const invitationService = createInvitationService(db, emailService);
+
   const passwordResetService = createPasswordResetService(
     db,
     emailService,
@@ -197,29 +235,42 @@ export function createApp(options: CreateAppOptions = {}): Application {
 
   app.use(
     '/api/v1/auth',
-    createAuthRouter(authService, invitationService, googleOAuthService, db, passwordResetService),
+    createAuthRouter(
+      authService,
+      invitationService,
+      googleOAuthService,
+      db,
+      passwordResetService,
+    ),
   );
 
-  // Super Admin Dashboard API (mounted at both requested path and /api/v1 alias)
+  // Super Admin Dashboard API
   const adminDashboardService =
     options.adminDashboardService ?? createAdminDashboardService(pgPool);
-  const adminDashboardRouter = createAdminDashboardRouter(adminDashboardService, tokenService);
+
+  const adminDashboardRouter = createAdminDashboardRouter(
+    adminDashboardService,
+    tokenService,
+  );
+
   app.use('/api/admin/dashboard', adminDashboardRouter);
   app.use('/api/v1/admin/dashboard', adminDashboardRouter);
 
-  // Business Dashboard API (strictly scoped to authenticated req.auth.businessId)
+  // Business Dashboard API
   const businessDashboardService =
     options.businessDashboardService ??
     createBusinessDashboardService(createBusinessDashboardRepository(pgPool));
+
   const businessDashboardRouter = createBusinessDashboardRouter(
     businessDashboardService,
     tokenService,
     db,
   );
+
   app.use('/api/business/dashboard', businessDashboardRouter);
   app.use('/api/v1/business/dashboard', businessDashboardRouter);
 
-  // Business Panel settings (own business and own password only)
+  // Business Panel settings
   const businessSettingsRouter = createBusinessSettingsRouter(
     createBusinessSettingsService(
       createBusinessSettingsRepository(pgPool),
@@ -230,77 +281,138 @@ export function createApp(options: CreateAppOptions = {}): Application {
     tokenService,
     db,
   );
+
   app.use('/api/business/settings', businessSettingsRouter);
   app.use('/api/v1/business/settings', businessSettingsRouter);
 
-  // Super Admin Business Management API (mounted at both requested path and /api/v1 alias)
+  // Business Panel offerings
+  const offeringsRouter = createOfferingsRouter(
+    createOfferingsService(createOfferingsRepository(pgPool)),
+    tokenService,
+    db,
+  );
+
+  app.use('/api/business/offerings', offeringsRouter);
+  app.use('/api/v1/business/offerings', offeringsRouter);
+
+  // Super Admin Business Management API
   const adminBusinessesService =
     options.adminBusinessesService ?? createAdminBusinessesService(pgPool);
-  const adminBusinessesRouter = createAdminBusinessesRouter(adminBusinessesService, tokenService);
+
+  const adminBusinessesRouter = createAdminBusinessesRouter(
+    adminBusinessesService,
+    tokenService,
+  );
+
   app.use('/api/admin/businesses', adminBusinessesRouter);
   app.use('/api/v1/admin/businesses', adminBusinessesRouter);
 
-  // Super Admin Plan Management API (mounted at both requested path and /api/v1 alias)
-  const adminPlansService = options.adminPlansService ?? createAdminPlansService(pgPool);
-  const adminPlansRouter = createAdminPlansRouter(adminPlansService, tokenService);
+  // Super Admin Plan Management API
+  const adminPlansService =
+    options.adminPlansService ?? createAdminPlansService(pgPool);
+
+  const adminPlansRouter = createAdminPlansRouter(
+    adminPlansService,
+    tokenService,
+  );
+
   app.use('/api/admin/plans', adminPlansRouter);
   app.use('/api/v1/admin/plans', adminPlansRouter);
 
-  // Public Plans API (read-only, returns active plans without internal subscriber metrics)
+  // Public Plans API
   const publicPlansRouter = createPublicPlansRouter(adminPlansService);
+
   app.use('/api/plans', publicPlansRouter);
   app.use('/api/v1/plans', publicPlansRouter);
 
-  // Super Admin Subscription Management API (mounted at both requested path and /api/v1 alias)
-  const subscriptionService = options.subscriptionService ?? createSubscriptionService(pgPool);
-  const subscriptionRouter = createSubscriptionRouter(subscriptionService, tokenService);
+  // Public Business Storefront API
+  const storefrontService =
+    options.storefrontService ??
+    createStorefrontService(createStorefrontRepository(pgPool), authService);
+
+  const storefrontRouter = createStorefrontRouter(
+    storefrontService,
+    tokenService,
+  );
+
+  app.use('/api/store/:slug', storefrontRouter);
+  app.use('/api/v1/store/:slug', storefrontRouter);
+
+  // Super Admin Subscription Management API
+  const subscriptionService =
+    options.subscriptionService ?? createSubscriptionService(pgPool);
+
+  const subscriptionRouter = createSubscriptionRouter(
+    subscriptionService,
+    tokenService,
+  );
+
   app.use('/api/admin/subscriptions', subscriptionRouter);
   app.use('/api/v1/admin/subscriptions', subscriptionRouter);
 
   // Super Admin Platform Invoice & Credit Note Management API
-  const invoiceService = options.invoiceService ?? createInvoiceService(pgPool);
+  const invoiceService =
+    options.invoiceService ?? createInvoiceService(pgPool);
+
   const invoiceRouter = createInvoiceRouter(invoiceService, tokenService);
   const creditNotesRouter = createCreditNotesRouter(invoiceService, tokenService);
+
   app.use('/api/admin/invoices', invoiceRouter);
   app.use('/api/v1/admin/invoices', invoiceRouter);
   app.use('/api/admin/credit-notes', creditNotesRouter);
   app.use('/api/v1/admin/credit-notes', creditNotesRouter);
 
-  // Super Admin Reports & Analytics API (no Redis/BullMQ — direct PostgreSQL aggregations + PDF/Excel/CSV exports)
-  const reportService = options.reportService ?? createReportService(createReportRepository(pgPool));
+  // Super Admin Reports & Analytics API
+  const reportService =
+    options.reportService ?? createReportService(createReportRepository(pgPool));
+
   const reportRouter = createReportRouter(reportService, tokenService);
+
   app.use('/api/admin/reports', reportRouter);
   app.use('/api/v1/admin/reports', reportRouter);
 
   // Super Admin Settings API
   const settingsService =
     options.settingsService ??
-    createSettingsService(createSettingsRepository(pgPool), passwordService);
+    createSettingsService(
+      createSettingsRepository(pgPool),
+      passwordService,
+      tokenService,
+    );
+
   const settingsRouter = createSettingsRouter(settingsService, tokenService);
+
   app.use('/api/admin/settings', settingsRouter);
   app.use('/api/v1/admin/settings', settingsRouter);
 
-  // Super Admin Refund Management (mounted before /payments so /payments/refunds resolves unambiguously)
+  // Super Admin Refund Management
   const refundService =
     options.refundService ?? createRefundService(createRefundRepository(pgPool));
+
   const refundRouter = createRefundRouter(refundService, tokenService);
+
   app.use('/api/admin/payments/refunds', refundRouter);
   app.use('/api/v1/admin/payments/refunds', refundRouter);
 
   // Super Admin Payment Management (Business Subscription Transactions only)
   const paymentService =
     options.paymentService ?? createPaymentService(createPaymentRepository(pgPool));
+
   const paymentRouter = createPaymentRouter(paymentService, tokenService);
+
   app.use('/api/admin/payments', paymentRouter);
   app.use('/api/v1/admin/payments', paymentRouter);
 
-  // Super Admin Notifications & BullMQ/Redis/Brevo Monitoring API
+  // Super Admin Notifications & Monitoring API
   const adminNotificationsService =
-    options.adminNotificationsService ?? createAdminNotificationsService(pgPool);
+    options.adminNotificationsService ??
+    createAdminNotificationsService(pgPool);
+
   const adminNotificationsRouter = createAdminNotificationsRouter(
     adminNotificationsService,
     tokenService,
   );
+
   app.use('/api/admin/notifications', adminNotificationsRouter);
   app.use('/api/v1/admin/notifications', adminNotificationsRouter);
 

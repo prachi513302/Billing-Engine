@@ -78,7 +78,7 @@ export function createImageUploadMiddleware(fieldName: string) {
 
 export function saveValidatedImage(
   file: Express.Multer.File,
-  subfolder: 'profiles',
+  subfolder: 'profiles' | 'offerings',
 ): string {
   const ext = ALLOWED_MIME_TO_EXT[file.mimetype];
   if (!ext || !hasValidImageSignature(file.buffer, file.mimetype)) {

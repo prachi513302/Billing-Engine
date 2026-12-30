@@ -357,7 +357,22 @@ export function createInvoiceService(pool: Pool | null) {
       throw err;
     }
 
-    return getInvoiceDetails(invoiceId);
+    const created = await getInvoiceDetails(invoiceId);
+    if (input.issueImmediately) announceIssuedInvoice(created);
+    return created;
+  }
+
+  function announceIssuedInvoice(details: InvoiceDetailsDto): void {
+    void notifyInvoiceGenerated({
+      invoiceId: details.invoice.id,
+      invoiceNumber: details.invoice.invoiceNumber,
+      businessName: details.business.name,
+      businessEmail: details.business.email,
+      totalAmount: details.invoice.totalAmount,
+      currency: details.invoice.currency,
+      dueDate: details.invoice.dueDate,
+    });
+    void syncInvoiceReminders(details.invoice.id, { pool });
   }
 
   async function updateDraftInvoice(
@@ -579,16 +594,7 @@ export function createInvoiceService(pool: Pool | null) {
     });
 
     const issued = await getInvoiceDetails(id);
-    void notifyInvoiceGenerated({
-      invoiceId: issued.invoice.id,
-      invoiceNumber: issued.invoice.invoiceNumber,
-      businessName: issued.business.name,
-      businessEmail: issued.business.email,
-      totalAmount: issued.invoice.totalAmount,
-      currency: issued.invoice.currency,
-      dueDate: issued.invoice.dueDate,
-    });
-    void syncInvoiceReminders(id, { pool });
+    announceIssuedInvoice(issued);
     return issued;
   }
 
@@ -695,6 +701,12 @@ export function createInvoiceService(pool: Pool | null) {
     isResend = false,
   ) {
     const details = await getInvoiceDetails(id);
+    if (details.invoice.status === 'DRAFT' || details.invoice.status === 'CANCELLED') {
+      throw new BadRequestError(
+        `A ${details.invoice.status.toLowerCase()} invoice cannot be emailed.`,
+        'INVOICE_EMAIL_NOT_ALLOWED',
+      );
+    }
     const recipientEmail = input.recipientEmail || details.business.email;
     const { buffer } = await generateAndStoreInvoicePdf(details);
 
@@ -732,10 +744,13 @@ export function createInvoiceService(pool: Pool | null) {
     });
 
     const pg = repo.assertPool();
-    await pg.query(
-      `UPDATE invoices SET last_emailed_at = NOW(), email_sent_count = email_sent_count + 1, updated_at = NOW() WHERE id = $1`,
-      [id],
-    );
+    // Count only emails that were sent or queued for sending.
+    if (result.status === 'SENT' || result.status === 'QUEUED') {
+      await pg.query(
+        `UPDATE invoices SET last_emailed_at = NOW(), email_sent_count = email_sent_count + 1, updated_at = NOW() WHERE id = $1`,
+        [id],
+      );
+    }
 
     await repo.insertHistory(
       {
@@ -770,7 +785,7 @@ export function createInvoiceService(pool: Pool | null) {
     actor: AuthenticatedContext,
   ): Promise<InvoiceReminderDto> {
     const details = await getInvoiceDetails(id);
-    if (details.invoice.status === 'PAID' || details.invoice.status === 'CANCELLED') {
+    if (['DRAFT', 'PAID', 'CANCELLED'].includes(details.invoice.status)) {
       throw new BadRequestError(
         `Cannot send a payment reminder for a ${details.invoice.status.toLowerCase()} invoice.`,
         'REMINDER_NOT_ALLOWED',
@@ -873,7 +888,8 @@ export function createInvoiceService(pool: Pool | null) {
         );
       }
 
-      const payRes = await client.query(`SELECT * FROM payments WHERE id = $1 LIMIT 1`, [input.paymentId]);
+      // Locked so two invoices cannot claim the same money at once.
+      const payRes = await client.query(`SELECT * FROM payments WHERE id = $1 FOR UPDATE`, [input.paymentId]);
       const payment = payRes.rows[0];
       if (!payment) {
         throw new NotFoundError('Payment record not found in Payments module.', 'PAYMENT_NOT_FOUND');
@@ -899,8 +915,32 @@ export function createInvoiceService(pool: Pool | null) {
         throw new ConflictError('This payment is already linked to this invoice.', 'DUPLICATE_PAYMENT_LINK');
       }
 
+      if (String(payment.currency) !== String(inv.currency)) {
+        throw new BadRequestError(
+          `Payment currency (${String(payment.currency)}) does not match invoice currency (${String(inv.currency)}).`,
+          'PAYMENT_CURRENCY_MISMATCH',
+        );
+      }
+
+      const usedRes = await client.query(
+        `SELECT COALESCE(SUM(allocated_amount), 0) AS used FROM invoice_payments WHERE payment_id = $1`,
+        [input.paymentId],
+      );
+      const available = roundMoney(
+        toNumber(payment.amount) - toNumber(payment.refunded_amount) - toNumber(usedRes.rows[0]?.used),
+      );
+      if (available <= 0) {
+        throw new ConflictError('This payment is already fully allocated.', 'PAYMENT_FULLY_ALLOCATED');
+      }
+
       const balanceDue = toNumber(inv.balance_due);
-      const allocated = roundMoney(input.allocatedAmount ?? Math.min(toNumber(payment.amount), balanceDue));
+      const allocated = roundMoney(input.allocatedAmount ?? Math.min(available, balanceDue));
+      if (allocated > available) {
+        throw new BadRequestError(
+          `Allocated amount exceeds the unallocated part of this payment (${available}).`,
+          'INVALID_ALLOCATION_AMOUNT',
+        );
+      }
       if (allocated <= 0 || allocated > balanceDue) {
         throw new BadRequestError(
           `Allocated amount must be between 0.01 and the remaining balance (${balanceDue}).`,
@@ -1091,6 +1131,21 @@ export function createInvoiceService(pool: Pool | null) {
       }
       if (String(cn.status) !== 'DRAFT') {
         throw new ConflictError('Only DRAFT credit notes can be issued.', 'CREDIT_NOTE_ALREADY_ISSUED');
+      }
+
+      const inv = await repo.findInvoiceForUpdate(String(cn.invoice_id), client);
+      if (!inv || String(inv.status) === 'DRAFT' || String(inv.status) === 'CANCELLED') {
+        throw new BadRequestError(
+          'Credit notes can only be issued against issued or paid invoices.',
+          'CREDIT_NOTE_NOT_ALLOWED',
+        );
+      }
+      const maxCreditable = roundMoney(Math.max(0, toNumber(inv.total_amount) - toNumber(inv.credited_amount)));
+      if (toNumber(cn.total_amount) > maxCreditable) {
+        throw new BadRequestError(
+          `Credit note amount (${toNumber(cn.total_amount)}) exceeds remaining creditable invoice amount (${maxCreditable}).`,
+          'CREDIT_AMOUNT_EXCEEDS_INVOICE',
+        );
       }
 
       await client.query(

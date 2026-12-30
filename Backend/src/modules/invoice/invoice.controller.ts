@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { z } from 'zod';
 import { sendSuccess } from '../../utils/api-response';
 import { UnauthorizedError } from '../../utils/app-error';
 import type { InvoiceService } from './invoice.service';
@@ -248,7 +249,7 @@ export function createInvoiceController(service: InvoiceService) {
     },
 
     subscriptionOptions: async (req: Request, res: Response): Promise<void> => {
-      const businessId = typeof req.query.businessId === 'string' ? req.query.businessId : undefined;
+      const businessId = z.string().uuid().optional().parse(req.query.businessId || undefined);
       const subscriptions = await service.listSubscriptionOptions(businessId);
       sendSuccess(res, 200, 'Subscription options retrieved successfully.', { subscriptions });
     },

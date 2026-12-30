@@ -1,0 +1,7 @@
+{
+  // CommonJS output, so Node can run dist/ without ".js" extensions on imports.
+  // src/prisma is unused scaffolding that only compiles as ESM.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "module": "commonjs", "moduleResolution": "node10" },
+  "exclude": ["node_modules", "dist", "tests", "src/prisma"]
+}

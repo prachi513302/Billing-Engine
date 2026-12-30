@@ -5,6 +5,9 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    setupFiles: ['tests/setup.ts'],
+    // Integration tests share one database.
+    fileParallelism: false,
     clearMocks: true,
     restoreMocks: true,
   },
