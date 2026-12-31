@@ -20,6 +20,10 @@ function getRequestMeta(req: Request) {
 
 export function createStorefrontController(service: StorefrontService) {
   return {
+    listCompanies: async (_req: Request, res: Response): Promise<void> => {
+      sendSuccess(res, 200, 'Companies retrieved successfully.', await service.listCompanies());
+    },
+
     getHome: async (req: Request, res: Response): Promise<void> => {
       const slug = slugParamSchema.parse(req.params.slug);
       const data = await service.getHome(slug);

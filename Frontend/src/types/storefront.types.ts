@@ -134,3 +134,21 @@ export interface StartTrialResponse {
   offering: PublicOffering;
   trial: CustomerTrialRecord;
 }
+
+/** A company on the main website's Companies page. */
+export interface DirectoryCompany {
+  slug: string;
+  name: string;
+  city: string;
+  logoUrl: string | null;
+  tagline: string | null;
+  plans: Array<{
+    id: string;
+    name: string;
+    category: string | null;
+    type: 'FREE_TRIAL' | 'SUBSCRIPTION' | 'ONE_TIME';
+    price: number | null;
+    billingIntervalUnit: 'MONTH' | 'YEAR' | null;
+    billingIntervalCount: number | null;
+  }>;
+}

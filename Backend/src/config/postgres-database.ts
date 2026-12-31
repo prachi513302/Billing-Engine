@@ -517,6 +517,7 @@ updateRazorpayRoute: async ({ where, data }) => {
             now,
           ],
         );
+        await copyTemplatePlans(executor, id);
         return mapBusinessRow(res.rows[0]);
       },
       claimRazorpayRouteCreation: async ({ where, data }) => {
@@ -1520,6 +1521,9 @@ export async function initializePostgresSchema(pool: Pool): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_business_offerings_name
       ON business_offerings(business_id, offering_type, LOWER(name)) WHERE status <> 'ARCHIVED';
 
+    -- The one business whose plans every other business starts with.
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS is_plan_template BOOLEAN NOT NULL DEFAULT FALSE;
+
     -- Earlier prices. Customer records added later must store their own agreed price.
     CREATE TABLE IF NOT EXISTS business_offering_price_history (
       id UUID PRIMARY KEY,
@@ -1682,7 +1686,8 @@ export async function initializePostgresSchema(pool: Pool): Promise<void> {
       status VARCHAR(16) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESS', 'FAILED')),
       settlement_status VARCHAR(16) NOT NULL DEFAULT 'NOT_STARTED'
         CHECK (settlement_status IN ('NOT_STARTED', 'PENDING', 'TRANSFERRED', 'FAILED')),
-      linked_account_id TEXT NOT NULL,
+      linked_account_id TEXT,
+      razorpay_key_id VARCHAR(64),
       razorpay_order_id VARCHAR(64) NOT NULL UNIQUE,
       razorpay_payment_id VARCHAR(64) UNIQUE,
       razorpay_transfer_id VARCHAR(64) UNIQUE,
@@ -1691,6 +1696,9 @@ export async function initializePostgresSchema(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    -- Orders made without Route have no Linked Account.
+    ALTER TABLE customer_purchases ALTER COLUMN linked_account_id DROP NOT NULL;
+    ALTER TABLE customer_purchases ADD COLUMN IF NOT EXISTS razorpay_key_id VARCHAR(64);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_customer_purchases_one_pending
       ON customer_purchases(customer_id, offering_id) WHERE status = 'PENDING';
     CREATE INDEX IF NOT EXISTS idx_customer_purchases_business
@@ -1709,6 +1717,33 @@ export async function initializePostgresSchema(pool: Pool): Promise<void> {
       processed_at TIMESTAMPTZ
     );
   `);
+}
+
+/**
+ * Gives a business its own copy of the template business's active plans. Does
+ * nothing when no template is set or the business already has a plan.
+ */
+export async function copyTemplatePlans(
+  executor: Queryable,
+  businessId: string,
+): Promise<number> {
+  const res = await executor.query(
+    `INSERT INTO business_offerings (
+       id, business_id, offering_type, name, description, category, features, image_url,
+       price, currency, billing_interval_unit, billing_interval_count, trial_duration_days,
+       available_from, available_until, access_type, access_duration_days, status
+     )
+     SELECT gen_random_uuid(), $1, o.offering_type, o.name, o.description, o.category, o.features,
+            o.image_url, o.price, o.currency, o.billing_interval_unit, o.billing_interval_count,
+            o.trial_duration_days, o.available_from, o.available_until, o.access_type,
+            o.access_duration_days, o.status
+     FROM business_offerings o
+     JOIN businesses t ON t.id = o.business_id
+     WHERE t.is_plan_template AND t.id <> $1 AND o.status = 'ACTIVE'
+       AND NOT EXISTS (SELECT 1 FROM business_offerings mine WHERE mine.business_id = $1)`,
+    [businessId],
+  );
+  return res.rowCount ?? 0;
 }
 
 export function createPostgresDatabase(connectionString: string): {

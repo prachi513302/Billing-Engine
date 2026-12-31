@@ -266,13 +266,8 @@ export function createBusinessDashboardRepository(
       ),
       pool.query(
         `
-        SELECT
-          COALESCE(
-            SUM(GREATEST(amount - COALESCE(refunded_amount, 0), 0))
-              FILTER (WHERE status = 'SUCCESS'),
-            0
-          ) AS total_revenue
-        FROM payments
+        SELECT COALESCE(SUM(amount) FILTER (WHERE status = 'SUCCESS'), 0) AS total_revenue
+        FROM customer_purchases
         WHERE business_id = $1
         `,
         [businessId],
@@ -280,8 +275,11 @@ export function createBusinessDashboardRepository(
       pool.query(
         `
         SELECT COUNT(*)::int AS total_customers
-        FROM customer_profiles
-        WHERE business_id = $1
+        FROM (
+          SELECT user_id FROM customer_profiles WHERE business_id = $1
+          UNION
+          SELECT user_id FROM storefront_customers WHERE business_id = $1
+        ) customers
         `,
         [businessId],
       ),
@@ -343,12 +341,9 @@ export function createBusinessDashboardRepository(
       )
       SELECT
         b.bucket_date,
-        COALESCE(
-          SUM(GREATEST(p.amount - COALESCE(p.refunded_amount, 0), 0)),
-          0
-        ) AS revenue
+        COALESCE(SUM(p.amount), 0) AS revenue
       FROM buckets b
-      LEFT JOIN payments p
+      LEFT JOIN customer_purchases p
         ON p.business_id = $1
         AND p.status = 'SUCCESS'
         AND DATE_TRUNC($2::text, COALESCE(p.paid_at, p.created_at) AT TIME ZONE 'UTC') = b.bucket_date
@@ -458,16 +453,8 @@ export function createBusinessDashboardRepository(
       SELECT
         UPPER(status) AS status,
         COUNT(*)::int AS count,
-        COALESCE(
-          SUM(
-            CASE
-              WHEN status = 'SUCCESS' THEN GREATEST(amount - COALESCE(refunded_amount, 0), 0)
-              ELSE amount
-            END
-          ),
-          0
-        ) AS amount
-      FROM payments
+        COALESCE(SUM(amount), 0) AS amount
+      FROM customer_purchases
       WHERE business_id = $1
         AND COALESCE(paid_at, created_at) >= $2::timestamptz
         AND COALESCE(paid_at, created_at) <= $3::timestamptz
@@ -504,16 +491,12 @@ export function createBusinessDashboardRepository(
       )
       SELECT
         b.bucket_date,
-        COALESCE(
-          SUM(GREATEST(p.amount - COALESCE(p.refunded_amount, 0), 0))
-            FILTER (WHERE p.status = 'SUCCESS'),
-          0
-        ) AS successful,
+        COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'SUCCESS'), 0) AS successful,
         COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'PENDING'), 0) AS pending,
         COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'FAILED'), 0) AS failed,
-        COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'REFUNDED'), 0) AS refunded
+        0 AS refunded
       FROM buckets b
-      LEFT JOIN payments p
+      LEFT JOIN customer_purchases p
         ON p.business_id = $1
         AND DATE_TRUNC($2::text, COALESCE(p.paid_at, p.created_at) AT TIME ZONE 'UTC') = b.bucket_date
       GROUP BY b.bucket_date
@@ -586,18 +569,19 @@ export function createBusinessDashboardRepository(
     const res = await pool.query(
       `
       SELECT
-        id,
-        transaction_id,
-        plan_name,
-        amount,
-        COALESCE(refunded_amount, 0) AS refunded_amount,
-        currency,
-        payment_method,
-        UPPER(status) AS status,
-        COALESCE(paid_at, created_at) AS payment_date
-      FROM payments
-      WHERE business_id = $1
-      ORDER BY COALESCE(paid_at, created_at) DESC
+        p.id,
+        COALESCE(p.razorpay_payment_id, p.razorpay_order_id) AS transaction_id,
+        p.offering_name || ' · ' || u.full_name AS plan_name,
+        p.amount,
+        0 AS refunded_amount,
+        p.currency,
+        'RAZORPAY' AS payment_method,
+        p.status,
+        COALESCE(p.paid_at, p.created_at) AS payment_date
+      FROM customer_purchases p
+      JOIN users u ON u.id = p.customer_id
+      WHERE p.business_id = $1
+      ORDER BY COALESCE(p.paid_at, p.created_at) DESC
       LIMIT $2
       `,
       [businessId, safeLimit],
@@ -645,6 +629,33 @@ export function createBusinessDashboardRepository(
         FROM customer_profiles cp
         JOIN users u ON u.id = cp.user_id
         WHERE cp.business_id = $1
+
+        UNION ALL
+
+        SELECT sc.id::text, 'CUSTOMER_JOINED', u.full_name, u.email, sc.status::text, sc.created_at
+        FROM storefront_customers sc
+        JOIN users u ON u.id = sc.user_id
+        WHERE sc.business_id = $1
+          AND NOT EXISTS (
+            SELECT 1 FROM customer_profiles cp
+            WHERE cp.business_id = sc.business_id AND cp.user_id = sc.user_id
+          )
+
+        UNION ALL
+
+        SELECT p.id::text, 'PURCHASE', u.full_name, p.offering_name, p.status::text,
+               COALESCE(p.paid_at, p.created_at)
+        FROM customer_purchases p
+        JOIN users u ON u.id = p.customer_id
+        WHERE p.business_id = $1 AND p.status = 'SUCCESS'
+
+        UNION ALL
+
+        SELECT t.id::text, 'TRIAL_STARTED', u.full_name, t.offering_name_snapshot, t.status::text,
+               t.created_at
+        FROM customer_offering_trials t
+        JOIN users u ON u.id = t.customer_user_id
+        WHERE t.business_id = $1
 
         UNION ALL
 

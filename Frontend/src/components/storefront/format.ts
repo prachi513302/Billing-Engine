@@ -17,13 +17,15 @@ export function formatMoney(amount: number, currency = 'INR'): string {
   }
 }
 
-export function formatBillingInterval(offering: PublicOffering): string {
+type BillingFields = Pick<PublicOffering, 'billingIntervalUnit' | 'billingIntervalCount'>;
+
+export function formatBillingInterval(offering: BillingFields): string {
   const unit = offering.billingIntervalUnit === 'YEAR' ? 'year' : 'month';
   const count = offering.billingIntervalCount ?? 1;
   return count === 1 ? `/${unit}` : `/${count} ${unit}s`;
 }
 
-export function formatBillingLabel(offering: PublicOffering): string {
+export function formatBillingLabel(offering: BillingFields): string {
   const unit = offering.billingIntervalUnit === 'YEAR' ? 'Yearly' : 'Monthly';
   const count = offering.billingIntervalCount ?? 1;
   if (count === 1) return `Billed ${unit}`;
@@ -84,7 +86,7 @@ export function sanitizeStoreNextPath(slug: string, candidate: string | null | u
   return fallback;
 }
 
-export function buildGetStartedHref(slug: string, offering: PublicOffering): string {
+export function buildGetStartedHref(slug: string, offering: Pick<PublicOffering, 'id' | 'type'>): string {
   const params = new URLSearchParams({
     offering: offering.id,
     type: offering.type,

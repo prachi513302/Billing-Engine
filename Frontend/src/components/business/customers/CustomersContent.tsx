@@ -66,7 +66,7 @@ export function CustomersContent() {
                   <td className="px-4 py-3 tabular-nums">{formatCurrency(p.amount, p.currency)}</td>
                   <td className="px-4 py-3">{formatShortDate(p.paidAt ?? p.createdAt)}</td>
                   <td className="px-4 py-3">{p.paymentStatus}</td>
-                  <td className="px-4 py-3">{SETTLEMENT_LABELS[p.settlementStatus]}</td>
+                  <td className="px-4 py-3">{p.direct ? 'Paid directly' : SETTLEMENT_LABELS[p.settlementStatus]}</td>
                 </tr>
               ))}
             </tbody>

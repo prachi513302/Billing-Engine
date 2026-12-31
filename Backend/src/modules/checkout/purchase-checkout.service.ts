@@ -1,11 +1,14 @@
 /**
- * Customer -> Business: a customer pays a business through Razorpay Route.
- * There is deliberately no other way to pay: no plain order and no manual
- * payout. Payment success and settlement are separate states.
+ * Customer -> Business. RAZORPAY_ROUTE_ENABLED picks how new orders are made:
+ * - on: a Route order on the platform account, transferred to the business's
+ *   Linked Account. Payment success and settlement are separate states.
+ * - off: a plain order on the customer payments account. There is no settlement.
+ * A stored purchase with no linked_account_id is the second kind.
  */
 import type { QueryResultRow } from 'pg';
 import { env } from '../../config/env';
 import { logger } from '../../config/logger';
+import { deleteCacheByPattern } from '../../config/redis-cache';
 import { getRazorpayClient } from '../../config/razorpay';
 import {
   AppError,
@@ -24,9 +27,11 @@ import {
   assertCheckoutSignature,
   assertPaymentCaptured,
   callRazorpay,
+  customerAccount,
   describeGatewayError,
   findOrderOutcome,
   normalizeContact,
+  platformAccount,
   publicKeyId,
   toPaise,
 } from './razorpay-gateway';
@@ -80,6 +85,13 @@ function accessEndsAt(billingPeriod: string, from: Date): Date | null {
   return end;
 }
 
+/** The company dashboard is cached; a purchase must show on its next refresh. */
+const refreshDashboard = (businessId: unknown) =>
+  deleteCacheByPattern(`business:dashboard:${String(businessId)}:*`);
+
+const accountFor = (purchase: QueryResultRow) =>
+  purchase.linked_account_id ? platformAccount : customerAccount;
+
 export function purchaseView(row: QueryResultRow) {
   return {
     id: String(row.id),
@@ -93,6 +105,7 @@ export function purchaseView(row: QueryResultRow) {
     accessEndsAt: toNullableIso(row.access_ends_at),
     paymentStatus: String(row.status),
     settlementStatus: String(row.settlement_status),
+    direct: !row.linked_account_id,
     paidAt: toNullableIso(row.paid_at),
     createdAt: toNullableIso(row.created_at),
   };
@@ -141,8 +154,14 @@ export function createPurchaseCheckoutService(
 
   const unavailable = () => new AppError(409, UNAVAILABLE, 'CHECKOUT_UNAVAILABLE');
 
+  async function canTakePayment(business: QueryResultRow): Promise<boolean> {
+    if (env.RAZORPAY_ROUTE_ENABLED) return !(await checkRoute(business)).blocked;
+    return Boolean(customerAccount.keyId() && customerAccount.secret());
+  }
+
   /** Only a transfer Razorpay reports as processed counts as settled. */
   async function syncSettlement(purchase: QueryResultRow): Promise<void> {
+    if (!purchase.linked_account_id) return;
     if (purchase.status !== 'SUCCESS' || purchase.settlement_status === 'TRANSFERRED') return;
     try {
       const order = await getRazorpayClient().orders.fetchTransferOrder(
@@ -198,9 +217,11 @@ export function createPurchaseCheckoutService(
     if (price < 1 || offering.currency !== 'INR') {
       throw new BadRequestError('This offering cannot be paid online.', 'OFFERING_NOT_PAYABLE');
     }
-    if ((await checkRoute(business)).blocked) throw unavailable();
+    if (!(await canTakePayment(business))) throw unavailable();
 
-    const account = String(business.razorpay_account_id);
+    // Null means a plain order on the customer payments account.
+    const account = env.RAZORPAY_ROUTE_ENABLED ? String(business.razorpay_account_id) : null;
+    const gateway = account ? platformAccount : customerAccount;
     await storefront.linkBusinessCustomer(String(business.id), auth.userId);
 
     return repo.withLock(`purchase:${auth.userId}:${offering.id}`, async () => {
@@ -212,12 +233,21 @@ export function createPurchaseCheckoutService(
       const pending = await repo.findPendingPurchase(auth.userId, offering.id);
       if (pending) {
         const oldOrderId = String(pending.razorpay_order_id);
-        const outcome = await findOrderOutcome(oldOrderId, toNumber(pending.amount));
+        const previous = accountFor(pending);
+        const keyChanged =
+          Boolean(pending.razorpay_key_id) && pending.razorpay_key_id !== previous.keyId();
+        // After a key change the old order may be unreadable; that must not block a new one.
+        const outcome = await findOrderOutcome(oldOrderId, toNumber(pending.amount), previous).catch(
+          (error) => {
+            if (keyChanged) return { capturedPaymentId: null };
+            throw error;
+          },
+        );
         if (outcome.capturedPaymentId) {
           await fulfil(oldOrderId, outcome.capturedPaymentId);
           throw new ConflictError('You have already paid for this.', 'ALREADY_PURCHASED');
         }
-        if (toNumber(pending.amount) === price && pending.linked_account_id === account) {
+        if (!keyChanged && toNumber(pending.amount) === price && pending.linked_account_id === account) {
           orderId = oldOrderId;
         } else {
           await repo.markPurchaseFailed(oldOrderId, 'Replaced: the price or account changed.');
@@ -227,16 +257,16 @@ export function createPurchaseCheckoutService(
       if (!orderId) {
         let order;
         try {
-          order = await getRazorpayClient().orders.create({
+          order = await gateway.client().orders.create({
             amount: toPaise(price),
             currency: 'INR',
             notes: { flow: 'CUSTOMER_PURCHASE', businessId: String(business.id) },
-            transfers: [{ account, amount: toPaise(price), currency: 'INR' }],
+            ...(account ? { transfers: [{ account, amount: toPaise(price), currency: 'INR' }] } : {}),
           });
         } catch (error) {
           logger.error(
             { businessId: business.id, ...describeGatewayError(error) },
-            'Razorpay rejected the Route order.',
+            'Razorpay rejected the customer order.',
           );
           throw new AppError(502, UNAVAILABLE, 'CHECKOUT_UNAVAILABLE');
         }
@@ -244,7 +274,7 @@ export function createPurchaseCheckoutService(
         const transfer = transferList((order as unknown as { transfers?: unknown }).transfers).find(
           (t) => t.recipient === account,
         );
-        if (!transfer) {
+        if (account && !transfer) {
           logger.error({ businessId: business.id, orderId: order.id }, 'Order has no Route transfer.');
           throw new AppError(502, UNAVAILABLE, 'CHECKOUT_UNAVAILABLE');
         }
@@ -261,12 +291,14 @@ export function createPurchaseCheckoutService(
           billingPeriod: billingPeriodOf(offering),
           linkedAccountId: account,
           orderId,
-          transferId: transfer.id,
+          transferId: transfer?.id ?? null,
+          keyId: gateway.keyId(),
         });
+        await refreshDashboard(business.id);
       }
 
       return {
-        keyId: publicKeyId(),
+        keyId: publicKeyId(gateway),
         orderId,
         amount: toPaise(price),
         currency: 'INR',
@@ -293,7 +325,10 @@ export function createPurchaseCheckoutService(
       );
     });
     const paid = await repo.findPurchaseByOrder(orderId);
-    if (paid) await syncSettlement(paid);
+    if (paid) {
+      await refreshDashboard(paid.business_id);
+      await syncSettlement(paid);
+    }
   }
 
   /** Another customer's or business's order is reported as missing. */
@@ -332,7 +367,7 @@ export function createPurchaseCheckoutService(
       eligible: route.blocked === null,
       reason: route.blocked ? BLOCK_MESSAGES[route.blocked] : null,
       transfers: purchases
-        .filter((p) => p.status === 'SUCCESS')
+        .filter((p) => p.status === 'SUCCESS' && p.linked_account_id)
         .map((p) => ({
           ...purchaseView(p),
           transferId: (p.razorpay_transfer_id as string | null) ?? null,
@@ -353,14 +388,20 @@ export function createPurchaseCheckoutService(
 
     async availability(slug: string) {
       const business = await openBusiness(slug);
-      const { blocked } = await checkRoute(business);
-      return { available: !blocked, message: blocked ? UNAVAILABLE : null };
+      const available = await canTakePayment(business);
+      return { available, message: available ? null : UNAVAILABLE };
     },
 
     async verify(auth: AuthenticatedContext, slug: string, input: VerifyPaymentInput) {
       const purchase = await ownPurchase(auth, slug, input.razorpayOrderId);
-      assertCheckoutSignature(input);
-      await assertPaymentCaptured(input.razorpayPaymentId, input.razorpayOrderId, toNumber(purchase.amount));
+      const gateway = accountFor(purchase);
+      assertCheckoutSignature(input, gateway);
+      await assertPaymentCaptured(
+        input.razorpayPaymentId,
+        input.razorpayOrderId,
+        toNumber(purchase.amount),
+        gateway,
+      );
       await fulfil(input.razorpayOrderId, input.razorpayPaymentId);
       return current(input.razorpayOrderId);
     },
@@ -370,7 +411,7 @@ export function createPurchaseCheckoutService(
       if (purchase.status === 'SUCCESS') {
         await syncSettlement(purchase);
       } else {
-        const outcome = await findOrderOutcome(orderId, toNumber(purchase.amount));
+        const outcome = await findOrderOutcome(orderId, toNumber(purchase.amount), accountFor(purchase));
         if (outcome.capturedPaymentId) await fulfil(orderId, outcome.capturedPaymentId);
         else if (outcome.failureReason) await repo.markPurchaseFailed(orderId, outcome.failureReason);
       }

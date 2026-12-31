@@ -44,6 +44,8 @@ export interface Purchase {
   accessEndsAt: string | null;
   paymentStatus: PaymentStatus;
   settlementStatus: SettlementStatus;
+  /** Paid without Route, so there is nothing to settle. */
+  direct: boolean;
   paidAt: string | null;
   createdAt: string | null;
 }

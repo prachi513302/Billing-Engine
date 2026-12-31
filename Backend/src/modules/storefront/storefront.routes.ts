@@ -28,6 +28,13 @@ const storefrontContactRateLimiter = isTest
       },
     });
 
+/** Public list of companies for the main website. */
+export function createCompanyDirectoryRouter(service: StorefrontService): Router {
+  const router = Router();
+  router.get('/', asyncHandler(createStorefrontController(service).listCompanies));
+  return router;
+}
+
 export function createStorefrontRouter(
   service: StorefrontService,
   tokenService: TokenService,

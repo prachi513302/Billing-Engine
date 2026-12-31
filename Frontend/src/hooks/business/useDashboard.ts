@@ -23,13 +23,15 @@ export const BUSINESS_DASHBOARD_QUERY_KEYS = {
     ['business', 'dashboard', 'notifications', limit] as const,
 };
 
+/** Keeps the dashboard current while customers are buying. */
+const LIVE = { staleTime: 0, refetchInterval: 30 * 1000, refetchOnWindowFocus: true } as const;
+
 export function useBusinessOverview(enabled = true) {
   return useQuery({
     queryKey: BUSINESS_DASHBOARD_QUERY_KEYS.overview,
     queryFn: () => businessDashboardService.getOverview(),
     enabled,
-    staleTime: 60 * 1000,
-    refetchOnWindowFocus: false,
+    ...LIVE,
   });
 }
 
@@ -41,8 +43,7 @@ export function useBusinessAnalytics(filter: DateRangeFilter, enabled = true) {
     queryKey: BUSINESS_DASHBOARD_QUERY_KEYS.analytics(filter),
     queryFn: () => businessDashboardService.getAnalytics(filter),
     enabled: enabled && customReady,
-    staleTime: 60 * 1000,
-    refetchOnWindowFocus: false,
+    ...LIVE,
   });
 }
 
@@ -51,8 +52,7 @@ export function useBusinessRecentActivity(limit = 8, enabled = true) {
     queryKey: BUSINESS_DASHBOARD_QUERY_KEYS.recentActivity(limit),
     queryFn: () => businessDashboardService.getRecentActivity(limit),
     enabled,
-    staleTime: 60 * 1000,
-    refetchOnWindowFocus: false,
+    ...LIVE,
   });
 }
 

@@ -23,6 +23,7 @@ import { useStartFreeTrial, useStorefrontMyTrials } from '@/hooks/useStorefront'
 import { storefrontApi } from '@/lib/storefront-api';
 import type { PublicBusinessProfile } from '@/types/storefront.types';
 import {
+  cleanFeature,
   formatAccessLabel,
   formatBillingInterval,
   formatBillingLabel,
@@ -66,8 +67,9 @@ export function GetStartedFlowView({ business }: { business: PublicBusinessProfi
       .catch(() => {
         if (!active) return;
         setAuthChecked(true);
+        // New customers are the common case; the register page links to sign in.
         router.replace(
-          `/store/${business.slug}/login?next=${encodeURIComponent(currentUrl)}`,
+          `/store/${business.slug}/register?next=${encodeURIComponent(currentUrl)}`,
         );
       });
     return () => {
@@ -323,7 +325,7 @@ export function GetStartedFlowView({ business }: { business: PublicBusinessProfi
             {offering.features.map((feature, idx) => (
               <li key={`${offering.id}-gs-${idx}`} className="flex items-start gap-2.5">
                 <Check className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
-                <span>{feature}</span>
+                <span>{cleanFeature(feature)}</span>
               </li>
             ))}
           </ul>

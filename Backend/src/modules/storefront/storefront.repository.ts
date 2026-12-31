@@ -280,6 +280,37 @@ export function createStorefrontRepository(pool: Pool | null) {
     };
   }
 
+  /**
+   * Companies that bought the billing engine (a successful platform payment or a
+   * running platform subscription), with their plans. A company with none is kept.
+   */
+  async function listDirectory() {
+    const res = await requirePool().query(
+      `SELECT b.slug, b.name AS business_name, b.city, b.logo_url, b.tagline,
+              o.id, o.name, o.category, o.offering_type, o.price,
+              o.billing_interval_unit, o.billing_interval_count
+       FROM businesses b
+       LEFT JOIN (
+         SELECT * FROM business_offerings
+         WHERE ${ACTIVE_OFFERING_FILTER}
+           AND (offering_type = 'FREE_TRIAL' OR (currency = 'INR' AND price >= 1))
+       ) o ON o.business_id = b.id
+       WHERE b.status = 'ACTIVE'
+         AND b.is_public_website_enabled IS NOT FALSE
+         AND COALESCE(b.slug, '') <> ''
+         AND (
+           EXISTS (SELECT 1 FROM payments p WHERE p.business_id = b.id AND p.status = 'SUCCESS')
+           OR EXISTS (
+             SELECT 1 FROM subscriptions s
+             WHERE s.business_id = b.id AND s.customer_id IS NULL AND s.status = 'ACTIVE'
+               AND (s.end_date IS NULL OR s.end_date > NOW())
+           )
+         )
+       ORDER BY LOWER(b.name), b.slug, o.price, o.id`,
+    );
+    return res.rows;
+  }
+
   async function findPublicOfferingById(
     businessId: string,
     offeringId: string,
@@ -403,6 +434,7 @@ export function createStorefrontRepository(pool: Pool | null) {
     findBusinessBySlug,
     listPublicOfferings,
     findPublicOfferingById,
+    listDirectory,
     createContactSubmission,
     linkBusinessCustomer,
     findTrial,

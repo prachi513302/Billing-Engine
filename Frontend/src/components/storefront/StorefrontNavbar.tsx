@@ -31,6 +31,7 @@ export function StorefrontNavbar({ business }: { business: PublicBusinessProfile
     { href: base, label: 'Home', exact: true },
     { href: `${base}/services`, label: 'Services', exact: false },
     { href: `${base}/pricing`, label: 'Pricing', exact: false },
+    { href: `${base}/companies`, label: 'Companies', exact: false },
     { href: `${base}/contact`, label: 'Contact', exact: false },
     { href: `${base}/about`, label: 'About', exact: false },
   ];

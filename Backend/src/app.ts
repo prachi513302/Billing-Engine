@@ -105,7 +105,7 @@ import { createOfferingsRepository } from './modules/offerings/offerings.reposit
 import { createOfferingsRouter } from './modules/offerings/offerings.routes';
 import { createOfferingsService } from './modules/offerings/offerings.service';
 import { createStorefrontRepository } from './modules/storefront/storefront.repository';
-import { createStorefrontRouter } from './modules/storefront/storefront.routes';
+import { createCompanyDirectoryRouter, createStorefrontRouter } from './modules/storefront/storefront.routes';
 import {
   StorefrontService,
   createStorefrontService,
@@ -358,6 +358,10 @@ export function createApp(options: CreateAppOptions = {}): Application {
 
   app.use('/api/store/:slug', storefrontRouter);
   app.use('/api/v1/store/:slug', storefrontRouter);
+
+  const companyDirectoryRouter = createCompanyDirectoryRouter(storefrontService);
+  app.use('/api/companies', companyDirectoryRouter);
+  app.use('/api/v1/companies', companyDirectoryRouter);
 
   // Super Admin Subscription Management API
   const subscriptionService =

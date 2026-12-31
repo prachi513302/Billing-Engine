@@ -2,6 +2,7 @@
  * SQL for both checkout flows. Platform payments live in `payments`
  * (Business -> Admin); storefront sales live in `customer_purchases`
  * (Customer -> Business). Nothing here mixes the two.
+ * //Database Access Layer
  */
 import crypto from 'crypto';
 import { Pool, type QueryResultRow } from 'pg';
@@ -168,15 +169,17 @@ export function createCheckoutRepository(pool: Pool | null) {
       amount: number;
       currency: string;
       billingPeriod: string;
-      linkedAccountId: string;
+      linkedAccountId: string | null;
       orderId: string;
       transferId: string | null;
+      keyId: string;
     }): Promise<void> {
       await db().query(
         `INSERT INTO customer_purchases (
            id, business_id, customer_id, offering_id, offering_name, offering_type, amount,
-           currency, billing_period, linked_account_id, razorpay_order_id, razorpay_transfer_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+           currency, billing_period, linked_account_id, razorpay_order_id, razorpay_transfer_id,
+           razorpay_key_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
           crypto.randomUUID(),
           data.businessId,
@@ -190,6 +193,7 @@ export function createCheckoutRepository(pool: Pool | null) {
           data.linkedAccountId,
           data.orderId,
           data.transferId,
+          data.keyId,
         ],
       );
     },
@@ -199,8 +203,8 @@ export function createCheckoutRepository(pool: Pool | null) {
       one(
         `UPDATE customer_purchases
          SET status = 'SUCCESS', razorpay_payment_id = $2, access_ends_at = $3,
-             settlement_status = CASE WHEN settlement_status = 'NOT_STARTED' THEN 'PENDING'
-                                      ELSE settlement_status END,
+             settlement_status = CASE WHEN settlement_status = 'NOT_STARTED' AND linked_account_id IS NOT NULL
+                                      THEN 'PENDING' ELSE settlement_status END,
              failure_reason = NULL, paid_at = COALESCE(paid_at, NOW()), updated_at = NOW()
          WHERE razorpay_order_id = $1
          RETURNING *`,

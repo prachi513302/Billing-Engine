@@ -3,8 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useMutation } from '@tanstack/react-query';
-import { Loader2, Plus, Search } from 'lucide-react';
+import { Check, Loader2, Plus, Search } from 'lucide-react';
 import { InvoicePagination } from '@/components/invoices/InvoicePagination';
+import { cleanFeature } from '@/components/storefront/format';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Badge, Card } from '@/components/ui/card';
@@ -165,41 +166,18 @@ export function OfferingsPage({ section }: { section: OfferingSection }) {
           {filtered ? 'Nothing matches your search.' : `No ${config.noun}s yet.`}
         </Card>
       ) : (
-        <Card>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                <tr>
-                  {['Name', config.summaryHeading, 'Status', 'Created', 'Actions'].map((h) => (
-                    <th key={h} className="px-5 py-3 font-semibold">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {list.data.items.map((item) => (
-                  <tr key={item.id}>
-                    <td className="px-5 py-3">
-                      <div className="flex items-center gap-3">
-                        {item.imageUrl && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={offeringImageUrl(item.imageUrl)}
-                            alt=""
-                            className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 object-cover"
-                          />
-                        )}
-                        <div className="max-w-xs">
-                          <p className="truncate font-semibold text-slate-800">{item.name}</p>
-                          <p className="truncate text-xs text-slate-500">
-                            {[item.category, item.description].filter(Boolean).join(' · ')}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-5 py-3 text-slate-700">{config.summary(item)}</td>
-                    <td className="px-5 py-3">
+        <div className="space-y-5">
+          <ul className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {list.data.items.map((item) => (
+              <li key={item.id}>
+                <Card className="flex h-full flex-col overflow-hidden">
+                  {item.imageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={offeringImageUrl(item.imageUrl)} alt="" className="h-36 w-full object-cover" />
+                  )}
+                  <div className="flex flex-1 flex-col p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="break-words text-lg font-bold text-slate-900">{item.name}</h3>
                       <Badge
                         variant={
                           item.status === 'ACTIVE'
@@ -211,75 +189,110 @@ export function OfferingsPage({ section }: { section: OfferingSection }) {
                       >
                         {item.status.charAt(0) + item.status.slice(1).toLowerCase()}
                       </Badge>
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3 text-slate-500">
-                      {formatShortDate(item.createdAt)}
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3">
-                      {!canEdit ? (
-                        <span className="text-xs text-slate-400">View only</span>
-                      ) : item.status === 'ARCHIVED' ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={changeStatus.isPending}
-                          onClick={() => changeStatus.mutate({ id: item.id, status: 'INACTIVE' })}
-                        >
-                          Restore
-                        </Button>
-                      ) : (
-                        <>
-                          <Button variant="ghost" size="sm" onClick={() => setEditing(item)}>
-                            Edit
-                          </Button>
+                    </div>
+                    {item.category && (
+                      <p className="mt-1 text-sm font-semibold text-[#1D4ED8]">{item.category}</p>
+                    )}
+
+                    <div className="mt-4 rounded-xl border border-brand-100 bg-brand-50 px-4 py-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                        {config.summaryHeading}
+                      </p>
+                      <p className="mt-1 text-base font-bold text-slate-900">{config.summary(item)}</p>
+                    </div>
+
+                    {item.description && (
+                      <p className="mt-4 line-clamp-3 text-sm leading-relaxed text-slate-700">
+                        {item.description}
+                      </p>
+                    )}
+
+                    {item.features.length > 0 && (
+                      <ul className="mt-4 space-y-2 text-sm text-slate-800">
+                        {item.features.slice(0, 5).map((feature, index) => (
+                          <li key={`${item.id}-${index}`} className="flex items-start gap-2">
+                            <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
+                            <span className="break-words">{cleanFeature(feature)}</span>
+                          </li>
+                        ))}
+                        {item.features.length > 5 && (
+                          <li className="pl-6 text-sm font-medium text-slate-600">
+                            + {item.features.length - 5} more
+                          </li>
+                        )}
+                      </ul>
+                    )}
+
+                    <div className="mt-auto pt-5">
+                      <p className="text-xs text-slate-600">Created {formatShortDate(item.createdAt)}</p>
+                      <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-200 pt-3">
+                        {!canEdit ? (
+                          <span className="text-sm text-slate-600">View only</span>
+                        ) : item.status === 'ARCHIVED' ? (
                           <Button
-                            variant="ghost"
+                            variant="outline"
                             size="sm"
                             disabled={changeStatus.isPending}
-                            onClick={() =>
-                              changeStatus.mutate({
-                                id: item.id,
-                                status: item.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
-                              })
-                            }
+                            onClick={() => changeStatus.mutate({ id: item.id, status: 'INACTIVE' })}
                           >
-                            {item.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                            Restore
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              confirm.reset();
-                              setConfirming({ offering: item, kind: 'archive' });
-                            }}
-                          >
-                            Archive
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-red-600"
-                            onClick={() => {
-                              confirm.reset();
-                              setConfirming({ offering: item, kind: 'delete' });
-                            }}
-                          >
-                            Delete
-                          </Button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <InvoicePagination
-            pagination={list.data.pagination}
-            onPageChange={setPage}
-            itemLabel={`${config.noun}s`}
-          />
-        </Card>
+                        ) : (
+                          <>
+                            <Button variant="outline" size="sm" onClick={() => setEditing(item)}>
+                              Edit
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={changeStatus.isPending}
+                              onClick={() =>
+                                changeStatus.mutate({
+                                  id: item.id,
+                                  status: item.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
+                                })
+                              }
+                            >
+                              {item.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                confirm.reset();
+                                setConfirming({ offering: item, kind: 'archive' });
+                              }}
+                            >
+                              Archive
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="text-red-700"
+                              onClick={() => {
+                                confirm.reset();
+                                setConfirming({ offering: item, kind: 'delete' });
+                              }}
+                            >
+                              Delete
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </Card>
+              </li>
+            ))}
+          </ul>
+          <Card>
+            <InvoicePagination
+              pagination={list.data.pagination}
+              onPageChange={setPage}
+              itemLabel={`${config.noun}s`}
+            />
+          </Card>
+        </div>
       )}
 
       {editing !== undefined && (

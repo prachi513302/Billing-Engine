@@ -1,8 +1,10 @@
+//Database Access Layer
+
 /** Razorpay calls and checks shared by both checkout flows. */
 import { validatePaymentVerification } from 'razorpay/dist/utils/razorpay-utils';
 import { env } from '../../config/env';
 import { logger } from '../../config/logger';
-import { getRazorpayClient } from '../../config/razorpay';
+import { getCustomerRazorpayClient, getRazorpayClient } from '../../config/razorpay';
 import { AppError, BadRequestError, ServiceUnavailableError } from '../../utils/app-error';
 import type { VerifyPaymentInput } from './checkout.validation';
 
@@ -17,8 +19,29 @@ export function normalizeContact(value: unknown): string | undefined {
   return undefined;
 }
 
-/** The only Razorpay credential the browser ever receives. */
-export const publicKeyId = (): string => env.RAZORPAY_KEY_ID?.trim() ?? '';
+/** One Razorpay account. Every call about an order must use the account that created it. */
+export interface RazorpayAccount {
+  keyId: () => string;
+  secret: () => string;
+  client: () => ReturnType<typeof getRazorpayClient>;
+}
+
+/** Plan payments and Route orders. */
+export const platformAccount: RazorpayAccount = {
+  keyId: () => env.RAZORPAY_KEY_ID?.trim() ?? '',
+  secret: () => env.RAZORPAY_KEY_SECRET?.trim() ?? '',
+  client: () => getRazorpayClient(),
+};
+
+/** Customer payments made while Route is off. */
+export const customerAccount: RazorpayAccount = {
+  keyId: () => env.RAZORPAY_KEY_ID_BUSINESS_ADMIN?.trim() ?? '',
+  secret: () => env.RAZORPAY_KEY_SECRET_BUSINESS_ADMIN?.trim() ?? '',
+  client: () => getCustomerRazorpayClient(),
+};
+
+/** The key ID is the only Razorpay credential the browser ever receives. */
+export const publicKeyId = (account = platformAccount): string => account.keyId();
 
 export function describeGatewayError(error: unknown) {
   const failure = (error ?? {}) as { statusCode?: number; error?: { description?: string } };
@@ -32,8 +55,9 @@ export function describeGatewayError(error: unknown) {
 export async function callRazorpay<T>(
   action: string,
   request: (client: ReturnType<typeof getRazorpayClient>) => Promise<T>,
+  account = platformAccount,
 ): Promise<T> {
-  const client = getRazorpayClient();
+  const client = account.client();
   try {
     return await request(client);
   } catch (error) {
@@ -42,8 +66,8 @@ export async function callRazorpay<T>(
   }
 }
 
-export function assertCheckoutSignature(input: VerifyPaymentInput): void {
-  const secret = env.RAZORPAY_KEY_SECRET?.trim();
+export function assertCheckoutSignature(input: VerifyPaymentInput, account = platformAccount): void {
+  const secret = account.secret();
   if (!secret) {
     throw new ServiceUnavailableError('Online payment is not configured.', 'RAZORPAY_NOT_CONFIGURED');
   }
@@ -70,9 +94,16 @@ const matches = (payment: GatewayPayment, orderId: string, amount: number) =>
   payment.order_id === orderId && Number(payment.amount) === toPaise(amount) && payment.currency === 'INR';
 
 /** Asks Razorpay, never the browser, whether this payment was captured for this order. */
-export async function assertPaymentCaptured(paymentId: string, orderId: string, amount: number) {
-  const payment = (await callRazorpay('payments.fetch', (client) =>
-    client.payments.fetch(paymentId),
+export async function assertPaymentCaptured(
+  paymentId: string,
+  orderId: string,
+  amount: number,
+  account = platformAccount,
+) {
+  const payment = (await callRazorpay(
+    'payments.fetch',
+    (client) => client.payments.fetch(paymentId),
+    account,
   )) as unknown as GatewayPayment;
 
   if (!matches(payment, orderId, amount)) {
@@ -84,9 +115,11 @@ export async function assertPaymentCaptured(paymentId: string, orderId: string, 
 }
 
 /** Finds out what happened to an order whose browser callback never arrived. */
-export async function findOrderOutcome(orderId: string, amount: number) {
-  const { items } = (await callRazorpay('orders.fetchPayments', (client) =>
-    client.orders.fetchPayments(orderId),
+export async function findOrderOutcome(orderId: string, amount: number, account = platformAccount) {
+  const { items } = (await callRazorpay(
+    'orders.fetchPayments',
+    (client) => client.orders.fetchPayments(orderId),
+    account,
   )) as unknown as { items: GatewayPayment[] };
 
   const captured = items.find((p) => p.status === 'captured' && matches(p, orderId, amount));

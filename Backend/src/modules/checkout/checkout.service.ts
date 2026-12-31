@@ -32,10 +32,15 @@ export function createWebhookService(
   subscriptions: SubscriptionCheckoutService,
   purchases: PurchaseCheckoutService,
 ) {
-  async function onPayment(event: string, payment: WebhookPayment): Promise<void> {
+  async function onPayment(
+    event: string,
+    payment: WebhookPayment,
+    customerOnly: boolean,
+  ): Promise<void> {
     if (!payment.order_id) return;
-    const planPayment = await repo.findPlanPaymentByOrder(payment.order_id);
+    const planPayment = customerOnly ? null : await repo.findPlanPaymentByOrder(payment.order_id);
     const purchase = planPayment ? null : await repo.findPurchaseByOrder(payment.order_id);
+    if (customerOnly && purchase?.linked_account_id) return;
     const record = planPayment ?? purchase;
     if (!record) return;
     const flow = planPayment ? subscriptions : purchases;
@@ -65,25 +70,29 @@ export function createWebhookService(
     await purchases.applyTransfer(purchase, transfer);
   }
 
-  async function handle(body: WebhookBody): Promise<void> {
+  async function handle(body: WebhookBody, customerOnly: boolean): Promise<void> {
     const event = body.event ?? '';
     const payment = body.payload?.payment?.entity;
     const transfer = body.payload?.transfer?.entity;
 
     if (['payment.captured', 'order.paid', 'payment.failed'].includes(event) && payment) {
-      await onPayment(event, payment);
-    } else if (['transfer.processed', 'transfer.failed'].includes(event) && transfer) {
+      await onPayment(event, payment, customerOnly);
+    } else if (!customerOnly && ['transfer.processed', 'transfer.failed'].includes(event) && transfer) {
       await onTransfer(transfer);
     }
   }
 
   return {
     async receive(rawBody: string, signature: string, eventId: string): Promise<void> {
-      const secret = env.RAZORPAY_WEBHOOK_SECRET?.trim();
-      if (!secret) {
+      const platformSecret = env.RAZORPAY_WEBHOOK_SECRET?.trim();
+      const customerSecret = env.RAZORPAY_WEBHOOK_SECRET_BUSINESS_ADMIN?.trim();
+      if (!platformSecret && !customerSecret) {
         throw new ServiceUnavailableError('Webhooks are not configured.', 'WEBHOOK_NOT_CONFIGURED');
       }
-      if (!signature || !validateWebhookSignature(rawBody, signature, secret)) {
+      const signedWith = (secret?: string) =>
+        Boolean(signature && secret && validateWebhookSignature(rawBody, signature, secret));
+      const fromPlatform = signedWith(platformSecret);
+      if (!fromPlatform && !signedWith(customerSecret)) {
         throw new BadRequestError('Invalid webhook signature.', 'INVALID_WEBHOOK_SIGNATURE');
       }
 
@@ -92,7 +101,7 @@ export function createWebhookService(
       if (!(await repo.startWebhookEvent(id, String(body.event ?? 'unknown').slice(0, 80)))) return;
 
       try {
-        await handle(body);
+        await handle(body, !fromPlatform);
       } catch (error) {
         // Left as FAILED so that Razorpay's redelivery processes it again.
         await repo.finishWebhookEvent(id, error instanceof Error ? error.message : String(error));

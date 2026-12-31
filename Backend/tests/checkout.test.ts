@@ -6,21 +6,28 @@
 import crypto from 'crypto';
 import type { Pool } from 'pg';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fake = vi.hoisted(() => {
   process.env.RAZORPAY_KEY_ID = 'rzp_test_unit';
   process.env.RAZORPAY_KEY_SECRET = 'unit_secret';
   process.env.RAZORPAY_WEBHOOK_SECRET = 'unit_webhook_secret';
   process.env.RAZORPAY_ROUTE_ENABLED = 'true';
+  process.env.RAZORPAY_KEY_ID_BUSINESS_ADMIN = 'rzp_test_customer';
+  process.env.RAZORPAY_KEY_SECRET_BUSINESS_ADMIN = 'customer_secret';
+  process.env.RAZORPAY_WEBHOOK_SECRET_BUSINESS_ADMIN = 'customer_webhook_secret';
   return {
+    customer: { orders: { create: vi.fn(), fetchPayments: vi.fn() }, payments: { fetch: vi.fn() } },
     orders: { create: vi.fn(), fetchPayments: vi.fn(), fetchTransferOrder: vi.fn() },
     payments: { fetch: vi.fn() },
     accounts: { fetch: vi.fn() },
   };
 });
 
-vi.mock('../src/config/razorpay', () => ({ getRazorpayClient: () => fake }));
+vi.mock('../src/config/razorpay', () => ({
+  getRazorpayClient: () => fake,
+  getCustomerRazorpayClient: () => fake.customer,
+}));
 
 import { createApp } from '../src/app';
 import type { AuthDatabase } from '../src/config/database';
@@ -81,6 +88,15 @@ describe.skipIf(!url)('Razorpay checkout (PostgreSQL)', () => {
     }));
     fake.payments.fetch.mockReset().mockImplementation(async (id) => payments.get(id));
     fake.accounts.fetch.mockReset().mockImplementation(async (id) => ({ id, status: 'created' }));
+    fake.customer.orders.create.mockReset().mockImplementation(async (body) => {
+      const id = rid('order');
+      orders.set(id, { amount: body.amount });
+      return { id, ...body };
+    });
+    fake.customer.orders.fetchPayments.mockReset().mockImplementation(async (orderId) => ({
+      items: [...payments.values()].filter((p) => p.order_id === orderId),
+    }));
+    fake.customer.payments.fetch.mockReset().mockImplementation(async (id) => payments.get(id));
   });
 
   // ---------------------------------------------------------------- helpers
@@ -310,13 +326,13 @@ describe.skipIf(!url)('Razorpay checkout (PostgreSQL)', () => {
 
   // ------------------------------------------------------ Customer -> Business
 
-  async function newOffering(businessId: string, price: number | null = 750, type = 'ONE_TIME') {
+  async function newOffering(businessId: string, price: number | null = 750, type = 'ONE_TIME', name = 'Gym pass') {
     const id = crypto.randomUUID();
     await pool.query(
       `INSERT INTO business_offerings
          (id, business_id, offering_type, name, price, access_type, trial_duration_days)
-       VALUES ($1, $2, $3, 'Gym pass', $4, $5, $6)`,
-      [id, businessId, type, price, type === 'ONE_TIME' ? 'LIFETIME' : null, type === 'FREE_TRIAL' ? 14 : null],
+       VALUES ($1, $2, $3, $7, $4, $5, $6)`,
+      [id, businessId, type, price, type === 'ONE_TIME' ? 'LIFETIME' : null, type === 'FREE_TRIAL' ? 14 : null, name],
     );
     return id;
   }
@@ -400,7 +416,6 @@ describe.skipIf(!url)('Razorpay checkout (PostgreSQL)', () => {
     });
 
     it.each([
-      ['the platform flag is off', () => setPlatformRoute(false), {}],
       ['there is no Linked Account', () => {}, { account: false }],
       ['the admin has not enabled Route', () => {}, { enabled: false }],
       ['the account is suspended', () => fake.accounts.fetch.mockResolvedValue({ status: 'suspended' }), {}],
@@ -496,6 +511,156 @@ describe.skipIf(!url)('Razorpay checkout (PostgreSQL)', () => {
       const res = await startPurchase(trial, await newCustomer());
       expect(res.body.code).toBe('FREE_TRIAL_NO_PAYMENT');
       expect(fake.orders.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('customer purchase with Route off', () => {
+    beforeEach(() => setPlatformRoute(false));
+    afterEach(() => setPlatformRoute(true));
+
+    const directProof = (orderId: string, paymentId: string) => ({
+      ...proof(orderId, paymentId),
+      razorpaySignature: sign(`${orderId}|${paymentId}`, 'customer_secret'),
+    });
+    const plainStore = () => newStore({ account: false, enabled: false });
+
+    async function start() {
+      const store = await plainStore();
+      const customer = await newCustomer();
+      const res = await startPurchase(store, customer);
+      return { store, customer, res, orderId: res.body.data.orderId as string };
+    }
+
+    it('creates a plain order on the customer payments account', async () => {
+      const { store, res } = await start();
+
+      expect(res.status).toBe(201);
+      expect(res.body.data).toMatchObject({ amount: 75000, keyId: 'rzp_test_customer' });
+      expect(fake.customer.orders.create.mock.calls[0][0].transfers).toBeUndefined();
+      expect(fake.orders.create).not.toHaveBeenCalled();
+      expect(JSON.stringify(res.body)).not.toContain('customer_secret');
+      const [row] = await purchases(store.id);
+      expect(row).toMatchObject({ linked_account_id: null, razorpay_key_id: 'rzp_test_customer' });
+    });
+
+    it('accepts only the customer account signature and shows the business its buyer', async () => {
+      const { store, customer, orderId } = await start();
+      const paymentId = pay(orderId);
+
+      const wrong = await confirm(store, customer, proof(orderId, paymentId));
+      expect(wrong.body.code).toBe('INVALID_PAYMENT_SIGNATURE');
+      const res = await confirm(store, customer, directProof(orderId, paymentId));
+      expect(res.body.data).toMatchObject({
+        paymentStatus: 'SUCCESS',
+        settlementStatus: 'NOT_STARTED',
+        direct: true,
+      });
+
+      const list = await request(app).get('/api/v1/business/customers').set('Authorization', store.auth);
+      expect(list.body.data.items).toEqual([
+        expect.objectContaining({ customerName: 'Test Person', offeringName: 'Gym pass', direct: true }),
+      ]);
+    });
+
+    it('takes customer webhooks for purchases but never for plan payments', async () => {
+      const { store, orderId } = await start();
+      const send = (event: object) => webhook(event, rid('evt'), 'customer_webhook_secret');
+
+      await send(paymentEvent('payment.captured', pay(orderId))).expect(200);
+      expect((await purchases(store.id))[0].status).toBe('SUCCESS');
+
+      const business = await newBusiness();
+      const planOrder = await request(app)
+        .post('/api/v1/business/checkout/orders')
+        .set('Authorization', business.auth)
+        .send({ planId: await newPlan(499), billingCycle: 'MONTHLY' });
+      await send(paymentEvent('payment.captured', pay(planOrder.body.data.orderId))).expect(200);
+      expect(await rows('SELECT * FROM subscriptions WHERE business_id = $1', [business.id])).toEqual([]);
+    });
+  });
+
+  describe('company directory', () => {
+    async function markPaid(businessId: string) {
+      await pool.query(
+        `INSERT INTO payments (id, transaction_id, business_id, plan_name, amount, status)
+         VALUES ($1, $2, $3, 'Pro', 499, 'SUCCESS')`,
+        [crypto.randomUUID(), rid('txn'), businessId],
+      );
+    }
+
+    it('lists only companies that bought billing and are available, with public fields', async () => {
+      const shown = await newStore();
+      await markPaid(shown.id);
+      const unpaid = await newStore();
+      const subscribed = await newBusiness();
+      await pool.query(
+        `INSERT INTO subscriptions (id, business_id, plan_id, status) VALUES ($1, $2, $3, 'ACTIVE')`,
+        [crypto.randomUUID(), subscribed.id, await newPlan(499)],
+      );
+      await newOffering(shown.id, null, 'FREE_TRIAL', 'Trial pass');
+      await newOffering(shown.id, 0.5, 'ONE_TIME', 'Token pass');
+      const hidden = await newStore();
+      await markPaid(hidden.id);
+      await pool.query('UPDATE businesses SET is_public_website_enabled = FALSE WHERE id = $1', [hidden.id]);
+      const suspended = await newStore();
+      await markPaid(suspended.id);
+      await pool.query(`UPDATE businesses SET status = 'SUSPENDED' WHERE id = $1`, [suspended.id]);
+
+      const res = await request(app).get('/api/v1/companies').expect(200);
+      const find = (slug: string) => res.body.data.find((c: { slug: string }) => c.slug === slug);
+
+      expect(find(hidden.slug)).toBeUndefined();
+      expect(find(suspended.slug)).toBeUndefined();
+      expect(find(unpaid.slug)).toBeUndefined();
+      expect(find(subscribed.slug).plans).toEqual([]);
+      expect(Object.keys(find(shown.slug)).sort()).toEqual(['city', 'logoUrl', 'name', 'plans', 'slug', 'tagline']);
+      expect(find(shown.slug).plans).toEqual([
+        expect.objectContaining({ id: shown.offeringId, price: 750, type: 'ONE_TIME' }),
+        expect.objectContaining({ type: 'FREE_TRIAL', price: null }),
+      ]);
+    });
+  });
+
+  describe('template plans', () => {
+    it('gives a new business its own copy of the active template plans', async () => {
+      const template = await newBusiness();
+      await newOffering(template.id);
+      await newOffering(template.id, null, 'FREE_TRIAL', 'Trial pass');
+      await pool.query('UPDATE businesses SET is_plan_template = TRUE WHERE id = $1', [template.id]);
+
+      try {
+        const created = await newBusiness();
+        const copied = await rows(
+          'SELECT name FROM business_offerings WHERE business_id = $1 ORDER BY name',
+          [created.id],
+        );
+        expect(copied).toEqual([{ name: 'Gym pass' }, { name: 'Trial pass' }]);
+      } finally {
+        await pool.query('UPDATE businesses SET is_plan_template = FALSE WHERE id = $1', [template.id]);
+      }
+    });
+  });
+
+  describe('company dashboard', () => {
+    it('shows what customers paid the company, not what the company paid the platform', async () => {
+      const { store } = await paidPurchase();
+      await pool.query(
+        `INSERT INTO payments (id, transaction_id, business_id, plan_name, amount, status)
+         VALUES ($1, $2, $3, 'Platform plan', 499, 'SUCCESS')`,
+        [crypto.randomUUID(), rid('txn'), store.id],
+      );
+      const get = async (path: string) =>
+        (await request(app).get(`/api/v1/business/dashboard/${path}`).set('Authorization', store.auth).expect(200))
+          .body.data;
+
+      expect(await get('overview')).toMatchObject({ totalRevenue: 750, totalCustomers: 1 });
+      expect((await get('analytics?period=7days')).totalRevenueInPeriod).toBe(750);
+      const activity = await get('recent-activity');
+      expect(activity.recentPayments).toEqual([
+        expect.objectContaining({ planName: 'Gym pass · Test Person', amount: 750, status: 'SUCCESS' }),
+      ]);
+      expect(activity.recentCustomerActivity.map((a: { activityType: string }) => a.activityType).sort())
+        .toEqual(['CUSTOMER_JOINED', 'PURCHASE']);
     });
   });
 

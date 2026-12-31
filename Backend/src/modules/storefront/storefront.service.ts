@@ -68,6 +68,23 @@ function toPublicBusinessProfile(row: StoreBusinessRow): PublicBusinessProfileDt
   };
 }
 
+export interface DirectoryCompanyDto {
+  slug: string;
+  name: string;
+  city: string;
+  logoUrl: string | null;
+  tagline: string | null;
+  plans: Array<{
+    id: string;
+    name: string;
+    category: string | null;
+    type: 'FREE_TRIAL' | 'SUBSCRIPTION' | 'ONE_TIME';
+    price: number | null;
+    billingIntervalUnit: 'MONTH' | 'YEAR' | null;
+    billingIntervalCount: number | null;
+  }>;
+}
+
 const pgCode = (err: unknown) => (err as { code?: string } | null)?.code;
 
 export function createStorefrontService(
@@ -391,7 +408,37 @@ export function createStorefrontService(
     };
   }
 
+  /** Public list for the main website; only storefront-safe fields. */
+  async function listCompanies(): Promise<DirectoryCompanyDto[]> {
+    const companies = new Map<string, DirectoryCompanyDto>();
+    for (const row of await repository.listDirectory()) {
+      const slug = String(row.slug);
+      const company = companies.get(slug) ?? {
+        slug,
+        name: String(row.business_name),
+        city: String(row.city ?? ''),
+        logoUrl: (row.logo_url as string | null) ?? null,
+        tagline: (row.tagline as string | null) ?? null,
+        plans: [],
+      };
+      companies.set(slug, company);
+      if (!row.id) continue;
+      company.plans.push({
+        id: String(row.id),
+        name: String(row.name),
+        category: (row.category as string | null) ?? null,
+        type: row.offering_type as 'FREE_TRIAL' | 'SUBSCRIPTION' | 'ONE_TIME',
+        price: row.price == null ? null : Number(row.price),
+        billingIntervalUnit: (row.billing_interval_unit as 'MONTH' | 'YEAR' | null) ?? null,
+        billingIntervalCount:
+          row.billing_interval_count == null ? null : Number(row.billing_interval_count),
+      });
+    }
+    return [...companies.values()];
+  }
+
   return {
+    listCompanies,
     getHome,
     listServices,
     getOfferingDetail,

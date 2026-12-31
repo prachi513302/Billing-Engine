@@ -129,7 +129,7 @@ export interface RecentPaymentItemDto {
 
 export interface CustomerActivityItemDto {
   id: string;
-  activityType: 'CUSTOMER_JOINED' | 'INVITATION_SENT' | 'INVITATION_ACCEPTED';
+  activityType: 'CUSTOMER_JOINED' | 'PURCHASE' | 'TRIAL_STARTED' | 'INVITATION_SENT' | 'INVITATION_ACCEPTED';
   name: string;
   email: string;
   status: string;

@@ -6,6 +6,8 @@ import {
   AlertCircle,
   ArrowRight,
   Mail,
+  ShoppingBag,
+  Sparkles,
   UserCheck,
   UserPlus,
   Users,
@@ -37,6 +39,18 @@ const ACTIVITY_META: Record<
     iconClass: 'bg-emerald-50 text-emerald-600',
     badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   },
+  PURCHASE: {
+    label: 'Purchased',
+    icon: ShoppingBag,
+    iconClass: 'bg-[#EFF6FF] text-[#2563EB]',
+    badgeClass: 'bg-[#EFF6FF] text-[#2563EB] border-[#DBEAFE]',
+  },
+  TRIAL_STARTED: {
+    label: 'Free Trial',
+    icon: Sparkles,
+    iconClass: 'bg-amber-50 text-amber-600',
+    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+  },
   INVITATION_ACCEPTED: {
     label: 'Accepted Invite',
     icon: UserCheck,
@@ -67,7 +81,7 @@ export function RecentCustomerActivity({
           </span>
           <div>
             <h2 className="text-base font-semibold text-[#000000]">Recent Customer Activity</h2>
-            <p className="text-xs text-slate-500">Customer sign-ups and invitations</p>
+            <p className="text-xs text-slate-500">Purchases, free trials and sign-ups</p>
           </div>
         </div>
         <Link
@@ -117,7 +131,7 @@ export function RecentCustomerActivity({
           </div>
           <p className="text-sm font-medium text-[#000000]">No customer activity yet</p>
           <p className="mt-1 text-xs text-slate-500">
-            Invitations and newly registered customers will appear here.
+            Purchases and new customers will appear here.
           </p>
         </div>
       ) : (

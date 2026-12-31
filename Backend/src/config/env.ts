@@ -21,6 +21,11 @@ const envSchema = z.object({
     .optional()
     .transform((v) => v === 'true'),
 
+  // Customer -> Business payments while Route is off.
+  RAZORPAY_KEY_ID_BUSINESS_ADMIN: z.string().optional(),
+  RAZORPAY_KEY_SECRET_BUSINESS_ADMIN: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET_BUSINESS_ADMIN: z.string().optional(),
+
   REDIS_URL: z.string().default('redis://localhost:6379'),
   ENABLE_REDIS: z
     .string()
@@ -105,6 +110,18 @@ const envSchema = z.object({
       code: z.ZodIssueCode.custom,
       path: ['RAZORPAY_KEY_SECRET'],
       message: 'RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET must be configured together.',
+    });
+  }
+
+  const hasCustomerKeyId = Boolean(data.RAZORPAY_KEY_ID_BUSINESS_ADMIN?.trim());
+  const hasCustomerKeySecret = Boolean(data.RAZORPAY_KEY_SECRET_BUSINESS_ADMIN?.trim());
+
+  if (hasCustomerKeyId !== hasCustomerKeySecret) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['RAZORPAY_KEY_SECRET_BUSINESS_ADMIN'],
+      message:
+        'RAZORPAY_KEY_ID_BUSINESS_ADMIN and RAZORPAY_KEY_SECRET_BUSINESS_ADMIN must be configured together.',
     });
   }
 

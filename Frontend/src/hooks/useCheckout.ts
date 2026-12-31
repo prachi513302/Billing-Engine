@@ -101,6 +101,7 @@ export function useBusinessCustomers(page: number) {
     queryKey: ['business', 'customers', page],
     queryFn: () => businessCustomersService.list(page),
     placeholderData: keepPreviousData,
+    refetchInterval: 30 * 1000,
   });
 }
 

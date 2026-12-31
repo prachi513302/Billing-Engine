@@ -22,3 +22,24 @@ export function getRazorpayClient(): Razorpay {
 
   return client;
 }
+
+let customerClient: Razorpay | null = null;
+
+/** The account customers pay into while Route is off. */
+export function getCustomerRazorpayClient(): Razorpay {
+  if (!customerClient) {
+    const keyId = env.RAZORPAY_KEY_ID_BUSINESS_ADMIN?.trim();
+    const keySecret = env.RAZORPAY_KEY_SECRET_BUSINESS_ADMIN?.trim();
+
+    if (!keyId || !keySecret) {
+      throw new ServiceUnavailableError(
+        'Online payment is not configured.',
+        'RAZORPAY_NOT_CONFIGURED',
+      );
+    }
+
+    customerClient = new Razorpay({ key_id: keyId, key_secret: keySecret });
+  }
+
+  return customerClient;
+}
