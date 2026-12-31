@@ -4,6 +4,7 @@ import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
+  BadgeCheck,
   ChevronLeft,
   ChevronRight,
   CreditCard,
@@ -41,6 +42,7 @@ const BUSINESS_NAV_ITEMS: Array<{
   { label: 'Payments Management', href: '/dashboard/business/payments', icon: CreditCard },
   { label: 'Customers Management', href: '/dashboard/business/customers', icon: Users },
   { label: 'Product Services & Subscription', href: '/dashboard/business/offerings', icon: Repeat },
+  { label: 'Subscription Plan', href: '/dashboard/business/subscription', icon: BadgeCheck },
   { label: 'Business Settings', href: '/dashboard/business/settings', icon: Settings },
 ];
 

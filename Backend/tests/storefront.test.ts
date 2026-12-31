@@ -74,6 +74,8 @@ function createFakeStorefrontRepo() {
       return { id: crypto.randomUUID(), createdAt: new Date().toISOString() };
     },
 
+    async assertCapacity() {},
+
     async linkBusinessCustomer(businessId, userId) {
       links.add(`${businessId}:${userId}`);
     },

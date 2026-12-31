@@ -95,6 +95,7 @@ function ChangesContent({ isAuthorized }: { isAuthorized: boolean }) {
             <option value="ALL">All Types</option>
             <option value="UPGRADE">Upgrades</option>
             <option value="DOWNGRADE">Downgrades</option>
+            <option value="SWITCH">Switches</option>
           </select>
 
           <select
@@ -109,6 +110,9 @@ function ChangesContent({ isAuthorized }: { isAuthorized: boolean }) {
             <option value="ALL">All Statuses</option>
             <option value="PENDING">Scheduled</option>
             <option value="APPLIED">Applied</option>
+            <option value="AWAITING_PAYMENT">Waiting for payment</option>
+            <option value="NEEDS_RECONCILIATION">Needs review</option>
+            <option value="RESOLVED">Resolved</option>
             <option value="CANCELLED">Cancelled</option>
           </select>
 

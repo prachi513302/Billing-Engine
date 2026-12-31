@@ -84,7 +84,12 @@ async function start(): Promise<void> {
   }
 
   const app = createApp();
-  const server = app.listen(env.PORT, () => {
+  // Express 5 also calls this callback when the server fails to bind.
+  const server = app.listen(env.PORT, (error?: Error) => {
+    if (error) {
+      logger.fatal({ error: error.message, port: env.PORT }, 'API failed to listen');
+      process.exit(1);
+    }
     logger.info(
       {
         port: env.PORT,

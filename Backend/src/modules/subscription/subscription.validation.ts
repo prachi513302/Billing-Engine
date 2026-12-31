@@ -3,8 +3,15 @@ import { z } from 'zod';
 export const SUBSCRIPTION_STATUS_VALUES = ['ACTIVE', 'PENDING', 'EXPIRED', 'CANCELLED'] as const;
 export const BILLING_CYCLE_VALUES = ['MONTHLY', 'YEARLY'] as const;
 export const CHANGE_MODE_VALUES = ['IMMEDIATE', 'NEXT_BILLING_CYCLE'] as const;
-export const CHANGE_TYPE_VALUES = ['UPGRADE', 'DOWNGRADE'] as const;
-export const CHANGE_STATUS_VALUES = ['PENDING', 'APPLIED', 'CANCELLED'] as const;
+export const CHANGE_TYPE_VALUES = ['UPGRADE', 'DOWNGRADE', 'SWITCH'] as const;
+export const CHANGE_STATUS_VALUES = [
+  'PENDING',
+  'AWAITING_PAYMENT',
+  'APPLIED',
+  'CANCELLED',
+  'NEEDS_RECONCILIATION',
+  'RESOLVED',
+] as const;
 export const CANCELLATION_TYPE_VALUES = ['IMMEDIATE', 'END_OF_PERIOD'] as const;
 export const CANCELLATION_STATUS_VALUES = ['REQUESTED', 'SCHEDULED', 'COMPLETED', 'WITHDRAWN'] as const;
 export const RENEWAL_RANGE_VALUES = ['7d', '15d', '30d', 'custom'] as const;

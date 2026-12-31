@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import type { Pool, QueryResultRow } from 'pg';
 import { ServiceUnavailableError } from '../../utils/app-error';
+import { assertCustomerCapacity } from '../plan-change/entitlements';
 import type { OfferingType } from '../offerings/offerings.validator';
 
 export interface WhyChooseUsItem {
@@ -363,7 +364,13 @@ export function createStorefrontRepository(pool: Pool | null) {
     };
   }
 
+  /** Refuses a new customer beyond the business's plan limit. */
+  async function assertCapacity(businessId: string, userId: string | null): Promise<void> {
+    await assertCustomerCapacity(requirePool(), businessId, userId);
+  }
+
   async function linkBusinessCustomer(businessId: string, userId: string): Promise<void> {
+    await assertCapacity(businessId, userId);
     await requirePool().query(
       `INSERT INTO storefront_customers (id, business_id, user_id, status)
        VALUES ($1, $2, $3, 'ACTIVE')
@@ -436,6 +443,7 @@ export function createStorefrontRepository(pool: Pool | null) {
     findPublicOfferingById,
     listDirectory,
     createContactSubmission,
+    assertCapacity,
     linkBusinessCustomer,
     findTrial,
     createTrial,

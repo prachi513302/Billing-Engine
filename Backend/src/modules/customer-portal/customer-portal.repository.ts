@@ -55,6 +55,7 @@ export interface CustomerSubscriptionItem {
   endsAt: string | null;
   autoRenew: boolean;
   reference: string | null;
+  pendingChange?: { planName: string; status: string; effectiveDate: string | null } | null;
 }
 
 export interface CustomerInvoiceItem {
@@ -156,7 +157,7 @@ export function createCustomerPortalRepository(pool: Pool | null) {
            )::int AS active_sub_purchases,
            MAX(currency) AS currency
          FROM customer_purchases
-         WHERE customer_id = $1`,
+         WHERE customer_id = $1 AND amount > 0`,
         [userId],
       ),
       db().query(
@@ -206,7 +207,7 @@ export function createCustomerPortalRepository(pool: Pool | null) {
     userId: string,
     query: CustomerPaymentsQuery,
   ): Promise<{ items: CustomerPaymentItem[]; total: number; page: number; limit: number }> {
-    const conditions: string[] = ['p.customer_id = $1'];
+    const conditions: string[] = ['p.customer_id = $1', 'p.amount > 0'];
     const params: unknown[] = [userId];
 
     if (query.status !== 'ALL') {
@@ -255,12 +256,22 @@ export function createCustomerPortalRepository(pool: Pool | null) {
   async function listSubscriptions(userId: string): Promise<CustomerSubscriptionItem[]> {
     const [purchasesRes, trialsRes, formalSubsRes] = await Promise.all([
       db().query(
-        `SELECT p.*, b.name AS business_name, b.slug AS business_slug
+        `SELECT p.*, b.name AS business_name, b.slug AS business_slug,
+                c.to_offering_name AS pending_plan, c.status AS pending_status,
+                c.effective_date AS pending_date
          FROM customer_purchases p
          JOIN businesses b ON b.id = p.business_id
+         LEFT JOIN customer_plan_changes c
+           ON c.from_purchase_id = p.id AND c.status IN ('PENDING', 'AWAITING_PAYMENT')
          WHERE p.customer_id = $1
            AND p.status = 'SUCCESS'
            AND p.offering_type IN ('SUBSCRIPTION', 'ONE_TIME')
+           -- Replaced plans and payments waiting for review give no access.
+           AND p.replaced_by_purchase_id IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM customer_plan_changes r
+             WHERE r.payment_purchase_id = p.id AND r.status IN ('NEEDS_RECONCILIATION', 'RESOLVED')
+           )
          ORDER BY p.created_at DESC
          LIMIT 100`,
         [userId],
@@ -333,6 +344,13 @@ export function createCustomerPortalRepository(pool: Pool | null) {
         endsAt: accessEnds,
         autoRenew: false,
         reference: row.razorpay_payment_id ? String(row.razorpay_payment_id) : String(row.razorpay_order_id),
+        pendingChange: row.pending_plan
+          ? {
+              planName: String(row.pending_plan),
+              status: String(row.pending_status),
+              effectiveDate: toIso(row.pending_date),
+            }
+          : null,
       });
     }
 
@@ -389,7 +407,7 @@ export function createCustomerPortalRepository(pool: Pool | null) {
         `SELECT p.*, b.name AS business_name, b.slug AS business_slug
          FROM customer_purchases p
          JOIN businesses b ON b.id = p.business_id
-         WHERE p.customer_id = $1 AND p.status = 'SUCCESS'
+         WHERE p.customer_id = $1 AND p.status = 'SUCCESS' AND p.amount > 0
          ORDER BY COALESCE(p.paid_at, p.created_at) DESC
          LIMIT 200`,
         [userId],

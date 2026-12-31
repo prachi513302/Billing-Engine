@@ -665,6 +665,38 @@ export async function notifyPaymentFailed(params: {
   }
 }
 
+/** A captured payment that could not be applied: someone has to look at it. */
+export async function notifyPaymentNeedsReview(params: {
+  reference: string;
+  businessName: string;
+  amount: number;
+  currency: string;
+  reason: string;
+  pool?: Pool | null;
+}): Promise<void> {
+  const pool = params.pool !== undefined ? params.pool : postgresPool;
+  await notifyAllSuperAdmins(
+    {
+      type: 'ADMIN_PAYMENT_REVIEW',
+      ...renderBrandedEmail({
+        subject: `Payment needs review: ${params.businessName} (${params.reference})`,
+        heading: 'Payment Needs Review',
+        intro: 'A plan change was paid but could not be applied. Refund it or resolve it by hand.',
+        rows: [
+          { label: 'Business', value: params.businessName },
+          { label: 'Reference', value: params.reference },
+          { label: 'Amount', value: formatMoney(params.amount, params.currency) },
+          { label: 'Reason', value: params.reason },
+        ],
+        tone: 'danger',
+      }),
+      dedupeKeyPrefix: `admin-pay-review:${params.reference}`,
+      metadata: { reference: params.reference },
+    },
+    pool,
+  );
+}
+
 export async function notifyRefundEvent(params: {
   stage: 'INITIATED' | 'SUCCESS' | 'FAILED';
   refundId: string;

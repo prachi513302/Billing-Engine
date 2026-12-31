@@ -9,6 +9,8 @@ export interface CheckoutOrder {
   description: string;
   businessName?: string;
   prefill: { name?: string; email?: string; contact?: string };
+  /** The payment window closes when the quoted price expires. */
+  timeoutSeconds?: number;
 }
 
 export type SubscriptionOrder =
@@ -28,6 +30,8 @@ export interface SubscriptionPayment {
   orderId: string;
   status: PaymentStatus;
   subscriptionActive: boolean;
+  /** Set when the payment was for a plan change. */
+  changeStatus?: string | null;
   amount: number;
   planName: string;
 }
@@ -44,6 +48,7 @@ export interface Purchase {
   accessEndsAt: string | null;
   paymentStatus: PaymentStatus;
   settlementStatus: SettlementStatus;
+  changeStatus?: string | null;
   /** Paid without Route, so there is nothing to settle. */
   direct: boolean;
   paidAt: string | null;

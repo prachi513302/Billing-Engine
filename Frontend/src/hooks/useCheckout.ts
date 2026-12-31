@@ -16,7 +16,7 @@ export interface PaymentOutcome {
 }
 
 /** Opens the popup, then lets the backend decide what actually happened. */
-async function runPayment(
+export async function runPayment(
   order: CheckoutOrder,
   verify: (proof: PaymentProof) => Promise<PaymentStatus>,
   check: () => Promise<PaymentStatus>,
@@ -58,7 +58,10 @@ export function useSubscriptionCheckout() {
         async () => (await subscriptionCheckoutService.status(order.orderId)).status,
       );
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['business'] }),
+    onSettled: () =>
+      Promise.all(
+        [['business'], ['plan-change']].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      ),
   });
 }
 
@@ -76,7 +79,12 @@ export function usePurchaseCheckout(slug: string) {
         async () => (await purchaseCheckoutService.status(slug, order.orderId)).paymentStatus,
       );
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: purchaseKey(slug) }),
+    onSettled: () =>
+      Promise.all(
+        [purchaseKey(slug), ['customer'], ['plan-change']].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      ),
   });
 }
 

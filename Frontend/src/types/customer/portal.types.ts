@@ -48,6 +48,7 @@ export interface CustomerSubscriptionItem {
   endsAt: string | null;
   autoRenew: boolean;
   reference: string | null;
+  pendingChange?: { planName: string; status: string; effectiveDate: string | null } | null;
 }
 
 export interface CustomerInvoiceItem {

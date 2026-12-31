@@ -87,7 +87,7 @@ export function ChangeTypeBadge({ type }: { type: SubscriptionChangeType }) {
           : 'bg-amber-50 text-amber-700 border-amber-200',
       )}
     >
-      {isUpgrade ? 'Upgrade' : 'Downgrade'}
+      {isUpgrade ? 'Upgrade' : type === 'SWITCH' ? 'Switch' : 'Downgrade'}
     </span>
   );
 }
@@ -97,6 +97,17 @@ export function ChangeStatusBadge({ status }: { status: SubscriptionChangeStatus
     APPLIED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     PENDING: 'bg-[#EFF6FF] text-[#2563EB] border-[#DBEAFE]',
     CANCELLED: 'bg-slate-100 text-slate-600 border-slate-200',
+    AWAITING_PAYMENT: 'bg-amber-50 text-amber-700 border-amber-200',
+    NEEDS_RECONCILIATION: 'bg-red-50 text-red-700 border-red-200',
+    RESOLVED: 'bg-slate-100 text-slate-600 border-slate-200',
+  };
+  const labels: Record<SubscriptionChangeStatus, string> = {
+    APPLIED: 'Applied',
+    PENDING: 'Scheduled',
+    CANCELLED: 'Cancelled',
+    AWAITING_PAYMENT: 'Waiting for payment',
+    NEEDS_RECONCILIATION: 'Needs review',
+    RESOLVED: 'Resolved',
   };
   return (
     <span
@@ -105,7 +116,7 @@ export function ChangeStatusBadge({ status }: { status: SubscriptionChangeStatus
         styles[status] ?? styles.PENDING,
       )}
     >
-      {status === 'APPLIED' ? 'Applied' : status === 'PENDING' ? 'Scheduled' : 'Cancelled'}
+      {labels[status] ?? status}
     </span>
   );
 }

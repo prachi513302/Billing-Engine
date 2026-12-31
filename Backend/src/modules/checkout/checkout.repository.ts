@@ -80,7 +80,7 @@ export function createCheckoutRepository(pool: Pool | null) {
       one(
         `SELECT * FROM payments
          WHERE business_id = $1 AND plan_id = $2 AND billing_cycle = $3 AND amount = $4
-           AND status = 'PENDING' AND razorpay_order_id IS NOT NULL
+           AND status = 'PENDING' AND razorpay_order_id IS NOT NULL AND change_id IS NULL
          ORDER BY created_at DESC LIMIT 1`,
         [businessId, planId, billingCycle, amount],
       ),
@@ -160,6 +160,35 @@ export function createCheckoutRepository(pool: Pool | null) {
         [customerId, offeringId],
       ),
 
+    /** A running subscription with this business in the same category, other than this plan. */
+    findOtherSubscription: (customerId: string, offeringId: string) =>
+      one(
+        `SELECT p.offering_name
+         FROM customer_purchases p
+         JOIN business_offerings mine ON mine.id = p.offering_id
+         JOIN business_offerings wanted ON wanted.id = $2
+         WHERE p.customer_id = $1 AND p.status = 'SUCCESS' AND p.offering_type = 'SUBSCRIPTION'
+           AND p.access_ends_at > NOW() AND p.offering_id <> wanted.id
+           AND wanted.offering_type = 'SUBSCRIPTION' AND mine.business_id = wanted.business_id
+           AND mine.category IS NOT DISTINCT FROM wanted.category
+         LIMIT 1`,
+        [customerId, offeringId],
+      ),
+
+    /** Buying from the website replaces a plan change that was never paid. */
+    async cancelDueChanges(customerId: string, offeringId: string): Promise<void> {
+      await db().query(
+        `UPDATE customer_plan_changes c
+         SET status = 'CANCELLED', updated_at = NOW()
+         FROM business_offerings wanted, customer_purchases p, business_offerings mine
+         WHERE c.customer_id = $1 AND c.status = 'AWAITING_PAYMENT' AND c.timing = 'RENEWAL'
+           AND wanted.id = $2 AND p.id = c.from_purchase_id AND mine.id = p.offering_id
+           AND mine.business_id = wanted.business_id
+           AND mine.category IS NOT DISTINCT FROM wanted.category`,
+        [customerId, offeringId],
+      );
+    },
+
     async insertPurchase(data: {
       businessId: string;
       customerId: string;
@@ -178,8 +207,8 @@ export function createCheckoutRepository(pool: Pool | null) {
         `INSERT INTO customer_purchases (
            id, business_id, customer_id, offering_id, offering_name, offering_type, amount,
            currency, billing_period, linked_account_id, razorpay_order_id, razorpay_transfer_id,
-           razorpay_key_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+           razorpay_key_id, plan_price_paise
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
         [
           crypto.randomUUID(),
           data.businessId,
@@ -194,6 +223,7 @@ export function createCheckoutRepository(pool: Pool | null) {
           data.orderId,
           data.transferId,
           data.keyId,
+          Math.round(data.amount * 100),
         ],
       );
     },
@@ -205,7 +235,8 @@ export function createCheckoutRepository(pool: Pool | null) {
          SET status = 'SUCCESS', razorpay_payment_id = $2, access_ends_at = $3,
              settlement_status = CASE WHEN settlement_status = 'NOT_STARTED' AND linked_account_id IS NOT NULL
                                       THEN 'PENDING' ELSE settlement_status END,
-             failure_reason = NULL, paid_at = COALESCE(paid_at, NOW()), updated_at = NOW()
+             failure_reason = NULL, paid_at = COALESCE(paid_at, NOW()),
+             period_start_at = COALESCE(period_start_at, NOW()), updated_at = NOW()
          WHERE razorpay_order_id = $1
          RETURNING *`,
         [orderId, paymentId, accessEndsAt],

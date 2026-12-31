@@ -499,6 +499,8 @@ export function createSubscriptionRepository(pool: Pool | null) {
     subscriptionId: string,
     client: PoolClient,
   ): Promise<boolean> {
+    // A plan change payment pays for that change only, even while it waits for review.
+    if (payment.change_id) return true;
     if (payment.subscription_id && String(payment.subscription_id) !== subscriptionId) return true;
     const res = await client.query(
       `SELECT 1 FROM subscription_history WHERE new_values->>'verifiedPaymentId' = $1 LIMIT 1`,
@@ -601,13 +603,13 @@ export function createSubscriptionRepository(pool: Pool | null) {
         status, billing_cycle, amount, currency,
         start_date, end_date, next_billing_date,
         trial_start_date, trial_end_date, auto_renew,
-        created_at, updated_at
+        current_period_start, created_at, updated_at
       ) VALUES (
         $1, $2, $3, $4, $5,
         $6, $7, $8, $9,
         $10, $11, $12,
         $13, $14, $15,
-        NOW(), NOW()
+        COALESCE($14::timestamptz, $10::timestamptz), NOW(), NOW()
       )
       `,
       [

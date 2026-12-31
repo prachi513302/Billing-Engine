@@ -549,6 +549,11 @@ export function createSubscriptionService(pool: Pool | null) {
           auto_renew = $2,
           end_date = $3,
           next_billing_date = $4,
+          -- A period that had already ended starts again now.
+          current_period_start = CASE
+            WHEN end_date IS DISTINCT FROM $3 AND (end_date IS NULL OR end_date <= NOW()) THEN NOW()
+            ELSE current_period_start
+          END,
           updated_at = NOW()
         WHERE id = $5
         `,
@@ -804,6 +809,13 @@ export function createSubscriptionService(pool: Pool | null) {
             ? new Date(input.effectiveDate)
             : nextBillingAnchor;
 
+      // The admin's change replaces an upgrade the business has not paid for.
+      await client.query(
+        `UPDATE subscription_changes SET status = 'CANCELLED', updated_at = NOW()
+         WHERE subscription_id = $1 AND status = 'AWAITING_PAYMENT'`,
+        [id],
+      );
+
       const changeStatus = input.effectiveMode === 'IMMEDIATE' ? 'APPLIED' : 'PENDING';
       const appliedAt = input.effectiveMode === 'IMMEDIATE' ? now : null;
       const subNumber = String(existing.subscription_number);
@@ -849,6 +861,7 @@ export function createSubscriptionService(pool: Pool | null) {
             currency = $4,
             end_date = $5,
             next_billing_date = $5,
+            current_period_start = CASE WHEN billing_cycle <> $2 THEN NOW() ELSE current_period_start END,
             updated_at = NOW()
           WHERE id = $6
           `,
@@ -998,7 +1011,7 @@ export function createSubscriptionService(pool: Pool | null) {
         );
         await client.query(
           `UPDATE subscription_changes SET status = 'CANCELLED', updated_at = NOW()
-           WHERE subscription_id = $1 AND status = 'PENDING'`,
+           WHERE subscription_id = $1 AND status IN ('PENDING', 'AWAITING_PAYMENT')`,
           [id],
         );
       } else {

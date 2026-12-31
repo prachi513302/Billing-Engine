@@ -56,6 +56,7 @@ export async function openRazorpayCheckout(order: CheckoutOrder): Promise<Checko
     const popup = new Razorpay({
       key: order.keyId,
       order_id: order.orderId,
+      ...(order.timeoutSeconds ? { timeout: order.timeoutSeconds } : {}),
       amount: order.amount,
       currency: order.currency,
       name: order.businessName ?? 'BillSphere',

@@ -1,8 +1,14 @@
 export type SubscriptionStatus = 'ACTIVE' | 'PENDING' | 'EXPIRED' | 'CANCELLED';
 export type BillingCycle = 'MONTHLY' | 'YEARLY';
-export type SubscriptionChangeType = 'UPGRADE' | 'DOWNGRADE';
+export type SubscriptionChangeType = 'UPGRADE' | 'DOWNGRADE' | 'SWITCH';
 export type SubscriptionChangeMode = 'IMMEDIATE' | 'NEXT_BILLING_CYCLE';
-export type SubscriptionChangeStatus = 'PENDING' | 'APPLIED' | 'CANCELLED';
+export type SubscriptionChangeStatus =
+  | 'PENDING'
+  | 'AWAITING_PAYMENT'
+  | 'APPLIED'
+  | 'CANCELLED'
+  | 'NEEDS_RECONCILIATION'
+  | 'RESOLVED';
 export type CancellationType = 'IMMEDIATE' | 'END_OF_PERIOD';
 export type CancellationStatus = 'REQUESTED' | 'SCHEDULED' | 'COMPLETED' | 'WITHDRAWN';
 export type RenewalRange = '7d' | '15d' | '30d' | 'custom';

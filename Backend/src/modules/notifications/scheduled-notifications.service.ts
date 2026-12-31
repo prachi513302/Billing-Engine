@@ -13,6 +13,7 @@ import {
   applyDueSubscriptionChanges,
   expireEndedSubscriptions,
 } from '../subscription/subscription.lifecycle';
+import { applyDueCustomerPlanChanges } from '../plan-change/customer-plan-change.service';
 import {
   NotificationService,
   defaultNotificationService,
@@ -111,6 +112,7 @@ export async function runAllScheduledNotificationScans(
 
   // Runs before the scans so they see current statuses, plans and amounts.
   await applyDueSubscriptionChanges(pool);
+  await applyDueCustomerPlanChanges(pool);
 
   // Schedule future reminders and cancel outdated ones; the windows below send what is due now.
   await reconcileReminders({ pool, notificationService }).catch((err) => {

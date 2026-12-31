@@ -21,6 +21,7 @@ import {
 import type { AuthenticatedContext } from '../auth/types/auth.types';
 import type { PublicOfferingDto, StorefrontRepository } from '../storefront/storefront.repository';
 import { addBillingCycle, addDays, toNullableIso, toNumber } from '../subscription/subscription.utils';
+import type { ApplyOutcome } from '../plan-change/plan-change.types';
 import type { CheckoutRepository } from './checkout.repository';
 import type { VerifyPaymentInput } from './checkout.validation';
 import {
@@ -35,6 +36,12 @@ import {
   publicKeyId,
   toPaise,
 } from './razorpay-gateway';
+
+/** What a paid order needs to know about plan changes. */
+export interface PlanChangeHooks {
+  changeFor(purchaseId: unknown): Promise<QueryResultRow | undefined>;
+  applyPaid(purchase: QueryResultRow, razorpayPaymentId: string): Promise<ApplyOutcome>;
+}
 
 export interface GatewayTransfer {
   id: string;
@@ -115,6 +122,9 @@ export function createPurchaseCheckoutService(
   repo: CheckoutRepository,
   storefront: StorefrontRepository,
 ) {
+  // Set once by the app: the plan change service needs this one to create orders.
+  let planChanges: PlanChangeHooks | null = null;
+
   /** The single gate every customer payment has to pass. */
   async function checkRoute(
     business: QueryResultRow,
@@ -203,6 +213,45 @@ export function createPurchaseCheckoutService(
     );
   }
 
+  /** A Razorpay order for a customer payment, on whichever account this business uses. */
+  async function createGatewayOrder(business: QueryResultRow, paise: number) {
+    if (!(await canTakePayment(business))) throw unavailable();
+
+    // Null means a plain order on the customer payments account.
+    const account = env.RAZORPAY_ROUTE_ENABLED ? String(business.razorpay_account_id) : null;
+    const gateway = account ? platformAccount : customerAccount;
+    let order;
+    try {
+      order = await gateway.client().orders.create({
+        amount: paise,
+        currency: 'INR',
+        notes: { flow: 'CUSTOMER_PURCHASE', businessId: String(business.id) },
+        ...(account ? { transfers: [{ account, amount: paise, currency: 'INR' }] } : {}),
+      });
+    } catch (error) {
+      logger.error(
+        { businessId: business.id, ...describeGatewayError(error) },
+        'Razorpay rejected the customer order.',
+      );
+      throw new AppError(502, UNAVAILABLE, 'CHECKOUT_UNAVAILABLE');
+    }
+
+    const transfer = transferList((order as unknown as { transfers?: unknown }).transfers).find(
+      (t) => t.recipient === account,
+    );
+    if (account && !transfer) {
+      logger.error({ businessId: business.id, orderId: order.id }, 'Order has no Route transfer.');
+      throw new AppError(502, UNAVAILABLE, 'CHECKOUT_UNAVAILABLE');
+    }
+    return {
+      orderId: String(order.id),
+      account,
+      transferId: transfer?.id ?? null,
+      keyId: gateway.keyId(),
+      publicKey: publicKeyId(gateway),
+    };
+  }
+
   async function createOrder(auth: AuthenticatedContext, slug: string, offeringId: string) {
     const business = await openBusiness(slug);
     const [offering, user] = await Promise.all([
@@ -223,6 +272,15 @@ export function createPurchaseCheckoutService(
     const account = env.RAZORPAY_ROUTE_ENABLED ? String(business.razorpay_account_id) : null;
     const gateway = account ? platformAccount : customerAccount;
     await storefront.linkBusinessCustomer(String(business.id), auth.userId);
+
+    const other = await repo.findOtherSubscription(auth.userId, offering.id);
+    if (other) {
+      throw new ConflictError(
+        `You already have ${String(other.offering_name)}. Change it from Subscriptions in your account.`,
+        'CHANGE_PLAN_REQUIRED',
+      );
+    }
+    await repo.cancelDueChanges(auth.userId, offering.id);
 
     return repo.withLock(`purchase:${auth.userId}:${offering.id}`, async () => {
       if (await repo.findActivePurchase(auth.userId, offering.id)) {
@@ -247,7 +305,14 @@ export function createPurchaseCheckoutService(
           await fulfil(oldOrderId, outcome.capturedPaymentId);
           throw new ConflictError('You have already paid for this.', 'ALREADY_PURCHASED');
         }
-        if (!keyChanged && toNumber(pending.amount) === price && pending.linked_account_id === account) {
+        // An order made for a plan change is never reused for a new purchase.
+        const forChange = await planChanges?.changeFor(pending.id);
+        if (
+          !forChange &&
+          !keyChanged &&
+          toNumber(pending.amount) === price &&
+          pending.linked_account_id === account
+        ) {
           orderId = oldOrderId;
         } else {
           await repo.markPurchaseFailed(oldOrderId, 'Replaced: the price or account changed.');
@@ -255,31 +320,8 @@ export function createPurchaseCheckoutService(
       }
 
       if (!orderId) {
-        let order;
-        try {
-          order = await gateway.client().orders.create({
-            amount: toPaise(price),
-            currency: 'INR',
-            notes: { flow: 'CUSTOMER_PURCHASE', businessId: String(business.id) },
-            ...(account ? { transfers: [{ account, amount: toPaise(price), currency: 'INR' }] } : {}),
-          });
-        } catch (error) {
-          logger.error(
-            { businessId: business.id, ...describeGatewayError(error) },
-            'Razorpay rejected the customer order.',
-          );
-          throw new AppError(502, UNAVAILABLE, 'CHECKOUT_UNAVAILABLE');
-        }
-
-        const transfer = transferList((order as unknown as { transfers?: unknown }).transfers).find(
-          (t) => t.recipient === account,
-        );
-        if (account && !transfer) {
-          logger.error({ businessId: business.id, orderId: order.id }, 'Order has no Route transfer.');
-          throw new AppError(502, UNAVAILABLE, 'CHECKOUT_UNAVAILABLE');
-        }
-
-        orderId = order.id;
+        const order = await createGatewayOrder(business, toPaise(price));
+        orderId = order.orderId;
         await repo.insertPurchase({
           businessId: String(business.id),
           customerId: auth.userId,
@@ -289,10 +331,10 @@ export function createPurchaseCheckoutService(
           amount: price,
           currency: 'INR',
           billingPeriod: billingPeriodOf(offering),
-          linkedAccountId: account,
+          linkedAccountId: order.account,
           orderId,
-          transferId: transfer?.id ?? null,
-          keyId: gateway.keyId(),
+          transferId: order.transferId,
+          keyId: order.keyId,
         });
         await refreshDashboard(business.id);
       }
@@ -318,6 +360,10 @@ export function createPurchaseCheckoutService(
     await repo.withLock(`order:${orderId}`, async () => {
       const existing = await repo.findPurchaseByOrder(orderId);
       if (!existing || existing.status === 'SUCCESS') return;
+      if (planChanges && (await planChanges.changeFor(existing.id))) {
+        await planChanges.applyPaid(existing, razorpayPaymentId);
+        return;
+      }
       await repo.markPurchaseSuccess(
         orderId,
         razorpayPaymentId,
@@ -341,7 +387,11 @@ export function createPurchaseCheckoutService(
     return purchase;
   }
 
-  const current = async (orderId: string) => purchaseView((await repo.findPurchaseByOrder(orderId))!);
+  const current = async (orderId: string) => {
+    const purchase = (await repo.findPurchaseByOrder(orderId))!;
+    const change = await planChanges?.changeFor(purchase.id);
+    return { ...purchaseView(purchase), changeStatus: change ? String(change.status) : null };
+  };
 
   async function requireBusiness(businessId: string) {
     const business = await repo.findBusiness(businessId);
@@ -378,6 +428,10 @@ export function createPurchaseCheckoutService(
 
   return {
     createOrder,
+    createGatewayOrder,
+    usePlanChanges(service: PlanChangeHooks): void {
+      planChanges = service;
+    },
     fulfil,
     applyTransfer,
     isForPurchase,

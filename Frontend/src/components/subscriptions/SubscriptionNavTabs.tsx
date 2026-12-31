@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   Ban,
   CalendarClock,
@@ -25,6 +26,7 @@ const TABS = [
   { label: 'History', href: '/dashboard/admin/subscriptions/history', icon: History },
   { label: 'Upgrades / Downgrades', href: '/dashboard/admin/subscriptions/changes', icon: ArrowLeftRight },
   { label: 'Cancellations', href: '/dashboard/admin/subscriptions/cancellations', icon: Ban },
+  { label: 'Payment Review', href: '/dashboard/admin/subscriptions/reconciliations', icon: AlertTriangle },
 ];
 
 export function SubscriptionNavTabs() {

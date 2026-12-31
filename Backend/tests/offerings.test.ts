@@ -131,6 +131,14 @@ describe.skipIf(!url)('business offerings (PostgreSQL)', () => {
     const owner = await newOwner();
     const other = await newOwner();
     const member = await newOwner('MEMBER', owner.businessId);
+    // Staff can only work while their business has an active plan.
+    await database.pool.query(
+      `WITH plan AS (
+         INSERT INTO plans (id, name, price) VALUES (gen_random_uuid(), 'staff-' || gen_random_uuid(), 1)
+         RETURNING id)
+       INSERT INTO subscriptions (id, business_id, plan_id) SELECT gen_random_uuid(), $1, id FROM plan`,
+      [owner.businessId],
+    );
     const path = `${BASE}/subscription-plans`;
     const { id } = (await request(app).post(path).set(owner.auth).send(plan()).expect(201)).body.data
       .offering;

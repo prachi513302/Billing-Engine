@@ -126,6 +126,16 @@ import {
   createWebhookRouter,
 } from './modules/checkout/checkout.routes';
 import { createWebhookService } from './modules/checkout/checkout.service';
+import { createCustomerPlanChangeService } from './modules/plan-change/customer-plan-change.service';
+import { createStaffGate } from './modules/plan-change/entitlements';
+import {
+  createCustomerPlanCatalogRouter,
+  createCustomerPlanChangeRouter,
+  createPlatformPlanChangeRouter,
+  createReconciliationRouter,
+} from './modules/plan-change/plan-change.routes';
+import { createPlatformPlanChangeService } from './modules/plan-change/platform-plan-change.service';
+import { createReconciliationService } from './modules/plan-change/reconciliation.service';
 import { createPurchaseCheckoutService } from './modules/checkout/purchase-checkout.service';
 import { createSubscriptionCheckoutService } from './modules/checkout/subscription-checkout.service';
 
@@ -240,6 +250,9 @@ export function createApp(options: CreateAppOptions = {}): Application {
 
   // Auth module composition
   const tokenService = createTokenService(db);
+
+  // Staff may use business routes only within the business's plan.
+  app.use(['/api/business', '/api/v1/business'], createStaffGate(pgPool, tokenService));
 
   // Business Razorpay Route linked-account onboarding
   const razorpayRouteRouter = createRazorpayRouteRouter(
@@ -390,6 +403,11 @@ export function createApp(options: CreateAppOptions = {}): Application {
   const subscriptionService =
     options.subscriptionService ?? createSubscriptionService(pgPool);
 
+  // Mounted first so that "reconciliations" is not read as a subscription ID.
+  const reconciliationRouter = createReconciliationRouter(createReconciliationService(pgPool), tokenService);
+  app.use('/api/admin/subscriptions/reconciliations', reconciliationRouter);
+  app.use('/api/v1/admin/subscriptions/reconciliations', reconciliationRouter);
+
   const subscriptionRouter = createSubscriptionRouter(
     subscriptionService,
     tokenService,
@@ -400,9 +418,16 @@ export function createApp(options: CreateAppOptions = {}): Application {
 
   // Razorpay Checkout, Business -> Admin: a business pays for a BillSphere plan.
   const checkoutRepository = createCheckoutRepository(pgPool);
+  const platformPlanChanges = createPlatformPlanChangeService(checkoutRepository, pgPool);
+  const platformPlanChangeRouter = createPlatformPlanChangeRouter(platformPlanChanges, tokenService, db);
+  app.use('/api/business/checkout/subscription/plan-change', platformPlanChangeRouter);
+  app.use('/api/v1/business/checkout/subscription/plan-change', platformPlanChangeRouter);
+
   const subscriptionCheckout = createSubscriptionCheckoutService(
     checkoutRepository,
     subscriptionService,
+    platformPlanChanges,
+    pgPool,
   );
   const subscriptionCheckoutRouter = createSubscriptionCheckoutRouter(
     subscriptionCheckout,
@@ -418,6 +443,16 @@ export function createApp(options: CreateAppOptions = {}): Application {
     checkoutRepository,
     createStorefrontRepository(pgPool),
   );
+  const customerPlanChanges = createCustomerPlanChangeService(checkoutRepository, pgPool, purchaseCheckout);
+  purchaseCheckout.usePlanChanges(customerPlanChanges);
+  const customerPlanChangeRouter = createCustomerPlanChangeRouter(customerPlanChanges, tokenService);
+  app.use('/api/customer/subscriptions/:purchaseId/plan-change', customerPlanChangeRouter);
+  app.use('/api/v1/customer/subscriptions/:purchaseId/plan-change', customerPlanChangeRouter);
+
+  const customerPlanCatalogRouter = createCustomerPlanCatalogRouter(customerPlanChanges, tokenService);
+  app.use('/api/customer/plans', customerPlanCatalogRouter);
+  app.use('/api/v1/customer/plans', customerPlanCatalogRouter);
+
   const purchaseRouter = createPurchaseCheckoutRouter(purchaseCheckout, tokenService);
   app.use('/api/store/:slug/checkout', purchaseRouter);
   app.use('/api/v1/store/:slug/checkout', purchaseRouter);

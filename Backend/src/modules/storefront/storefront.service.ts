@@ -270,6 +270,9 @@ export function createStorefrontService(
   ) {
     const business = await resolveAvailableBusiness(slug);
 
+    // Checked before the account exists, so a full business leaves nothing behind.
+    await repository.assertCapacity(business.id, null);
+
     const registeredUser = await authService.registerCustomer({
       fullName: input.fullName,
       email: input.email,

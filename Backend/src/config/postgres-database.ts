@@ -1716,6 +1716,75 @@ export async function initializePostgresSchema(pool: Pool): Promise<void> {
       received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       processed_at TIMESTAMPTZ
     );
+
+    -- Plan changes, Business -> Admin. The start of the running (prepaid) period is
+    -- stored because a billing cycle cannot be subtracted back from its end date.
+    ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS current_period_start TIMESTAMPTZ;
+    UPDATE subscriptions SET current_period_start = COALESCE(trial_end_date, start_date)
+      WHERE current_period_start IS NULL;
+
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS timing VARCHAR(10);
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS source_period_end TIMESTAMPTZ;
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS quote_expires_at TIMESTAMPTZ;
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS charge_paise BIGINT;
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS credit_paise BIGINT;
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS payment_id UUID REFERENCES payments(id) ON DELETE SET NULL;
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS review_reason TEXT;
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ;
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS resolved_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS resolution_note TEXT;
+    ALTER TABLE subscription_changes ADD COLUMN IF NOT EXISTS refund_reference VARCHAR(120);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_subscription_changes_one_open
+      ON subscription_changes(subscription_id) WHERE status IN ('PENDING', 'AWAITING_PAYMENT');
+
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS change_id UUID REFERENCES subscription_changes(id) ON DELETE SET NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_change_id ON payments(change_id) WHERE change_id IS NOT NULL;
+
+    -- Plan changes, Customer -> Business.
+    ALTER TABLE customer_purchases ADD COLUMN IF NOT EXISTS plan_price_paise BIGINT;
+    ALTER TABLE customer_purchases ADD COLUMN IF NOT EXISTS period_start_at TIMESTAMPTZ;
+    ALTER TABLE customer_purchases ADD COLUMN IF NOT EXISTS replaced_by_purchase_id UUID REFERENCES customer_purchases(id) ON DELETE SET NULL;
+    UPDATE customer_purchases SET plan_price_paise = ROUND(amount * 100) WHERE plan_price_paise IS NULL;
+    UPDATE customer_purchases SET period_start_at = paid_at
+      WHERE period_start_at IS NULL AND paid_at IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_customer_purchases_replaced_by
+      ON customer_purchases(replaced_by_purchase_id);
+    -- A free plan switch is recorded as a purchase of 0.
+    ALTER TABLE customer_purchases DROP CONSTRAINT IF EXISTS customer_purchases_amount_check;
+    ALTER TABLE customer_purchases ADD CONSTRAINT customer_purchases_amount_check CHECK (amount >= 0);
+
+    CREATE TABLE IF NOT EXISTS customer_plan_changes (
+      id UUID PRIMARY KEY,
+      business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+      customer_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      from_purchase_id UUID NOT NULL REFERENCES customer_purchases(id) ON DELETE CASCADE,
+      to_offering_id UUID NOT NULL REFERENCES business_offerings(id) ON DELETE RESTRICT,
+      to_offering_name VARCHAR(160) NOT NULL,
+      change_type VARCHAR(20) NOT NULL,
+      timing VARCHAR(10) NOT NULL,
+      from_price_paise BIGINT NOT NULL,
+      to_price_paise BIGINT NOT NULL,
+      to_billing_period VARCHAR(20) NOT NULL,
+      credit_paise BIGINT NOT NULL DEFAULT 0,
+      charge_paise BIGINT NOT NULL DEFAULT 0,
+      source_period_end TIMESTAMPTZ NOT NULL,
+      effective_date TIMESTAMPTZ NOT NULL,
+      quote_expires_at TIMESTAMPTZ,
+      payment_purchase_id UUID UNIQUE REFERENCES customer_purchases(id) ON DELETE SET NULL,
+      status VARCHAR(24) NOT NULL,
+      applied_at TIMESTAMPTZ,
+      review_reason TEXT,
+      resolved_at TIMESTAMPTZ,
+      resolved_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+      resolution_note TEXT,
+      refund_reference VARCHAR(120),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_customer_plan_changes_one_open
+      ON customer_plan_changes(from_purchase_id) WHERE status IN ('PENDING', 'AWAITING_PAYMENT');
+    CREATE INDEX IF NOT EXISTS idx_customer_plan_changes_customer
+      ON customer_plan_changes(customer_id, created_at DESC);
   `);
 }
 

@@ -41,7 +41,7 @@ async function completeCancellation(
   );
   await client.query(
     `UPDATE subscription_changes SET status = 'CANCELLED', updated_at = NOW()
-     WHERE subscription_id = $1 AND status = 'PENDING'`,
+     WHERE subscription_id = $1 AND status IN ('PENDING', 'AWAITING_PAYMENT')`,
     [subscriptionId],
   );
   await repo.insertHistory(
@@ -64,14 +64,15 @@ async function applyPlanChange(
   subscriptionId: string,
 ): Promise<boolean> {
   const sub = await repo.findSubscriptionForUpdate(subscriptionId, client);
-  if (!sub || String(sub.status) !== 'ACTIVE') return false;
+  // Expiry may have run first; a scheduled change still takes effect.
+  if (!sub || !['ACTIVE', 'EXPIRED'].includes(String(sub.status))) return false;
 
   const res = await client.query(
     `
     UPDATE subscription_changes
     SET status = 'APPLIED', applied_at = NOW(), updated_at = NOW()
     WHERE subscription_id = $1 AND status = 'PENDING' AND effective_date <= NOW()
-    RETURNING change_type, to_plan_id, to_billing_cycle, new_amount, currency
+    RETURNING timing, change_type, to_plan_id, to_billing_cycle, new_amount, currency
     `,
     [subscriptionId],
   );
@@ -79,18 +80,32 @@ async function applyPlanChange(
   if (!change) return false;
 
   // The current period keeps its dates; the new terms apply to it onwards.
+  // A business's own scheduled change is renewed by hand, so it ends here until paid.
   await client.query(
     `
     UPDATE subscriptions
-    SET plan_id = $2, billing_cycle = $3, amount = $4, currency = $5, updated_at = NOW()
+    SET plan_id = $2, billing_cycle = $3, amount = $4, currency = $5, updated_at = NOW(),
+        status = CASE WHEN $6 AND auto_renew = FALSE AND end_date <= NOW() THEN 'EXPIRED' ELSE status END
     WHERE id = $1
     `,
-    [subscriptionId, change.to_plan_id, change.to_billing_cycle, change.new_amount, change.currency],
+    [
+      subscriptionId,
+      change.to_plan_id,
+      change.to_billing_cycle,
+      change.new_amount,
+      change.currency,
+      change.timing === 'RENEWAL',
+    ],
   );
   await repo.insertHistory(
     {
       subscriptionId,
-      eventType: change.change_type === 'UPGRADE' ? 'UPGRADED' : 'DOWNGRADED',
+      eventType:
+        change.change_type === 'UPGRADE'
+          ? 'UPGRADED'
+          : change.change_type === 'DOWNGRADE'
+            ? 'DOWNGRADED'
+            : 'UPDATED',
       previousValues: {
         planId: String(sub.plan_id),
         billingCycle: String(sub.billing_cycle),

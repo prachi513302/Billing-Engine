@@ -15,6 +15,7 @@ import {
   formatStatusLabel,
   getStatusBadgeClasses,
 } from './customer-format';
+import { CompanyPlanSections } from './CompanyPlanSections';
 
 type FilterTab = 'ALL' | 'ACTIVE' | 'FREE_TRIAL' | 'EXPIRED';
 
@@ -48,9 +49,15 @@ export function CustomerSubscriptionsContent() {
       <div>
         <h2 className="text-2xl font-bold tracking-tight text-slate-900">Subscriptions</h2>
         <p className="mt-1 text-sm text-slate-600">
-          Track your active subscriptions, purchased services, and free trials.
+          Manage your plans with each company, and see your purchases and free trials.
         </p>
       </div>
+
+      <CompanyPlanSections />
+
+      <h2 className="border-t border-slate-200 pt-6 text-lg font-bold text-slate-900">
+        All purchases and trials
+      </h2>
 
       {/* Filter Tabs */}
       <div className="flex flex-wrap gap-2">
@@ -158,6 +165,14 @@ export function CustomerSubscriptionsContent() {
                   </div>
                 </div>
               </div>
+
+              {item.pendingChange && (
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                  {item.pendingChange.status === 'PENDING'
+                    ? `Changing to ${item.pendingChange.planName} on ${formatCustomerDate(item.pendingChange.effectiveDate ?? '')}`
+                    : `Payment needed to start ${item.pendingChange.planName}`}
+                </p>
+              )}
 
               <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs">
                 <span className="text-slate-500 truncate">
