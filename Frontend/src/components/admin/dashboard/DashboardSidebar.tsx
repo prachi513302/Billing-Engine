@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   Loader2,
   LogOut,
+  PieChart,
   Repeat,
   Settings,
   X,
@@ -41,6 +42,11 @@ const SIDEBAR_ITEMS: Array<{
 }> = [
   { label: 'Dashboard', href: '/dashboard/admin', icon: LayoutDashboard, exact: true },
   { label: 'Business Management', href: '/dashboard/admin/businesses', icon: Building2 },
+  {
+    label: 'Company Subscriptions',
+    href: '/dashboard/admin/company-subscriptions',
+    icon: PieChart,
+  },
   { label: 'Plan Management', href: '/dashboard/admin/plans', icon: Layers },
   { label: 'Subscription Management', href: '/dashboard/admin/subscriptions', icon: Repeat },
   { label: 'Invoice Management', href: '/dashboard/admin/invoices', icon: FileText },

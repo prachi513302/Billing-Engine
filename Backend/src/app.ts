@@ -27,6 +27,11 @@ import {
   AdminBusinessesService,
   createAdminBusinessesService,
 } from './modules/admin/businesses/businesses.service';
+import { createAdminCompanySubscriptionsRouter } from './modules/admin/company-subscriptions/company-subscriptions.routes';
+import {
+  AdminCompanySubscriptionsService,
+  createAdminCompanySubscriptionsService,
+} from './modules/admin/company-subscriptions/company-subscriptions.service';
 import {
   createAdminPlansRouter,
   createPublicPlansRouter,
@@ -146,6 +151,7 @@ export interface CreateAppOptions {
   businessDashboardService?: BusinessDashboardService;
   customerPortalService?: CustomerPortalService;
   adminBusinessesService?: AdminBusinessesService;
+  adminCompanySubscriptionsService?: AdminCompanySubscriptionsService;
   adminPlansService?: AdminPlansService;
   adminNotificationsService?: AdminNotificationsService;
   subscriptionService?: SubscriptionService;
@@ -363,6 +369,15 @@ export function createApp(options: CreateAppOptions = {}): Application {
 
   app.use('/api/admin/businesses', adminBusinessesRouter);
   app.use('/api/v1/admin/businesses', adminBusinessesRouter);
+
+  // Super Admin Company Subscription Overview API (business-to-customer sales, read-only)
+  const companySubscriptionsRouter = createAdminCompanySubscriptionsRouter(
+    options.adminCompanySubscriptionsService ?? createAdminCompanySubscriptionsService(pgPool),
+    tokenService,
+  );
+
+  app.use('/api/admin/company-subscriptions', companySubscriptionsRouter);
+  app.use('/api/v1/admin/company-subscriptions', companySubscriptionsRouter);
 
   // Super Admin Plan Management API
   const adminPlansService =
