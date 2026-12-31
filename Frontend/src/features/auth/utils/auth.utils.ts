@@ -7,6 +7,8 @@ export function getDashboardPathForAccountType(accountType: AccountType): string
       return '/dashboard/admin';
     case 'BUSINESS':
       return '/dashboard/business';
+    case 'CUSTOMER':
+      return '/dashboard/customer';
     default:
       return '/login';
   }

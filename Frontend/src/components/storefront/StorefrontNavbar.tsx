@@ -163,7 +163,7 @@ export function StorefrontNavbar({ business }: { business: PublicBusinessProfile
           {customerUser ? (
             <div className="flex items-center gap-2">
               <Link
-                href={`${base}/get-started`}
+                href="/dashboard/customer"
                 className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-medium text-navy-800 transition-colors hover:bg-slate-100"
               >
                 <User className="h-4 w-4 text-brand-600" aria-hidden="true" />
@@ -243,7 +243,7 @@ export function StorefrontNavbar({ business }: { business: PublicBusinessProfile
                 {customerUser ? (
                   <>
                     <Link
-                      href={`${base}/get-started`}
+                      href="/dashboard/customer"
                       className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-medium text-navy-800"
                     >
                       <User className="h-4 w-4 text-brand-600" aria-hidden="true" />

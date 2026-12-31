@@ -48,8 +48,10 @@ export function StorefrontRegisterView({ business }: { business: PublicBusinessP
   const setSession = useAuthStore((s) => s.setSession);
   const mutation = useStorefrontCustomerRegister(business.slug);
 
-  const nextPath = sanitizeStoreNextPath(business.slug, searchParams.get('next'));
-  const loginHref = searchParams.get('next')
+  const rawNext = searchParams.get('next');
+  const nextPath = sanitizeStoreNextPath(business.slug, rawNext);
+  const redirectTarget = rawNext ? nextPath : '/dashboard/customer';
+  const loginHref = rawNext
     ? `/store/${business.slug}/login?next=${encodeURIComponent(nextPath)}`
     : `/store/${business.slug}/login`;
 
@@ -108,7 +110,7 @@ export function StorefrontRegisterView({ business }: { business: PublicBusinessP
         acceptPrivacyPolicy: parsed.data.acceptPrivacyPolicy,
       });
       setSession(result.user, result.accessToken);
-      router.replace(nextPath);
+      router.replace(redirectTarget);
     } catch (err) {
       const { message, fieldErrors: serverFields } = extractAuthError(err);
       setFieldErrors(serverFields);

@@ -100,6 +100,12 @@ import {
 import { createBusinessSettingsRepository } from './modules/business-settings/business-settings.repository';
 import { createBusinessSettingsRouter } from './modules/business-settings/business-settings.routes';
 import { createBusinessSettingsService } from './modules/business-settings/business-settings.service';
+import { createCustomerPortalRepository } from './modules/customer-portal/customer-portal.repository';
+import { createCustomerPortalRouter } from './modules/customer-portal/customer-portal.routes';
+import {
+  CustomerPortalService,
+  createCustomerPortalService,
+} from './modules/customer-portal/customer-portal.service';
 import { createTokenService } from './modules/auth/services/token.service';
 import { createOfferingsRepository } from './modules/offerings/offerings.repository';
 import { createOfferingsRouter } from './modules/offerings/offerings.routes';
@@ -128,6 +134,7 @@ export interface CreateAppOptions {
   postgresPool?: Pool | null;
   adminDashboardService?: AdminDashboardService;
   businessDashboardService?: BusinessDashboardService;
+  customerPortalService?: CustomerPortalService;
   adminBusinessesService?: AdminBusinessesService;
   adminPlansService?: AdminPlansService;
   adminNotificationsService?: AdminNotificationsService;
@@ -305,6 +312,22 @@ export function createApp(options: CreateAppOptions = {}): Application {
 
   app.use('/api/business/settings', businessSettingsRouter);
   app.use('/api/v1/business/settings', businessSettingsRouter);
+
+  // Customer Portal API (strictly CUSTOMER-scoped)
+  const customerPortalService =
+    options.customerPortalService ??
+    createCustomerPortalService(
+      createCustomerPortalRepository(pgPool),
+      db,
+      tokenService,
+      passwordService,
+    );
+  const customerPortalRouter = createCustomerPortalRouter(
+    customerPortalService,
+    tokenService,
+  );
+  app.use('/api/customer', customerPortalRouter);
+  app.use('/api/v1/customer', customerPortalRouter);
 
   // Business Panel offerings
   const offeringsRouter = createOfferingsRouter(
