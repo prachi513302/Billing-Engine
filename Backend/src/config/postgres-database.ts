@@ -433,9 +433,10 @@ updateRazorpayRoute: async ({ where, data }) => {
       razorpay_account_id = $1,
       razorpay_account_status = $2,
       razorpay_onboarding_status = $3,
-      razorpay_reference_id = $4,
+      razorpay_reference_id = COALESCE($4, razorpay_reference_id),
       updated_at = NOW()
     WHERE id = $5
+      AND (razorpay_account_id IS NULL OR razorpay_account_id = $1)
     RETURNING *
     `,
     [
@@ -448,7 +449,7 @@ updateRazorpayRoute: async ({ where, data }) => {
   );
 
   if (res.rows.length === 0) {
-    throw new Error('Business not found');
+    throw new Error('Business not found or already linked to another account');
   }
 
   return mapBusinessRow(res.rows[0]);
@@ -518,12 +519,13 @@ updateRazorpayRoute: async ({ where, data }) => {
         );
         return mapBusinessRow(res.rows[0]);
       },
-      claimRazorpayRouteCreation: async ({ where }) => {
+      claimRazorpayRouteCreation: async ({ where, data }) => {
   const res = await executor.query(
     `
     UPDATE businesses
     SET
       razorpay_onboarding_status = 'CREATING',
+      razorpay_reference_id = $2,
       updated_at = NOW()
     WHERE id = $1
       AND razorpay_account_id IS NULL
@@ -533,7 +535,7 @@ updateRazorpayRoute: async ({ where, data }) => {
       )
     RETURNING id
     `,
-    [where.id],
+    [where.id, data.razorpayReferenceId],
   );
 
   return res.rows.length > 0;
@@ -1650,6 +1652,62 @@ export async function initializePostgresSchema(pool: Pool): Promise<void> {
       ON customer_offering_trials(business_id, customer_user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_customer_offering_trials_status_ends
       ON customer_offering_trials(status, ends_at);
+
+    -- Razorpay Checkout: Business -> Admin (platform plan payments).
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_order_id VARCHAR(64);
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS razorpay_payment_id VARCHAR(64);
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS plan_id UUID REFERENCES plans(id) ON DELETE SET NULL;
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS billing_cycle VARCHAR(20);
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS created_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_razorpay_order_id
+      ON payments(razorpay_order_id) WHERE razorpay_order_id IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_razorpay_payment_id
+      ON payments(razorpay_payment_id) WHERE razorpay_payment_id IS NOT NULL;
+
+    -- Razorpay Route: only an admin switches a business on for customer payments.
+    ALTER TABLE businesses ADD COLUMN IF NOT EXISTS razorpay_route_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+
+    -- Razorpay Checkout: Customer -> Business. Separate from platform billing.
+    CREATE TABLE IF NOT EXISTS customer_purchases (
+      id UUID PRIMARY KEY,
+      business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE RESTRICT,
+      customer_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      offering_id UUID NOT NULL REFERENCES business_offerings(id) ON DELETE RESTRICT,
+      offering_name VARCHAR(160) NOT NULL,
+      offering_type VARCHAR(20) NOT NULL,
+      amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+      currency VARCHAR(10) NOT NULL DEFAULT 'INR',
+      billing_period VARCHAR(20),
+      access_ends_at TIMESTAMPTZ,
+      status VARCHAR(16) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SUCCESS', 'FAILED')),
+      settlement_status VARCHAR(16) NOT NULL DEFAULT 'NOT_STARTED'
+        CHECK (settlement_status IN ('NOT_STARTED', 'PENDING', 'TRANSFERRED', 'FAILED')),
+      linked_account_id TEXT NOT NULL,
+      razorpay_order_id VARCHAR(64) NOT NULL UNIQUE,
+      razorpay_payment_id VARCHAR(64) UNIQUE,
+      razorpay_transfer_id VARCHAR(64) UNIQUE,
+      failure_reason TEXT,
+      paid_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_customer_purchases_one_pending
+      ON customer_purchases(customer_id, offering_id) WHERE status = 'PENDING';
+    CREATE INDEX IF NOT EXISTS idx_customer_purchases_business
+      ON customer_purchases(business_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_customer_purchases_customer
+      ON customer_purchases(customer_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS razorpay_webhook_events (
+      event_id VARCHAR(100) PRIMARY KEY,
+      event_type VARCHAR(80) NOT NULL,
+      status VARCHAR(16) NOT NULL DEFAULT 'PROCESSING'
+        CHECK (status IN ('PROCESSING', 'PROCESSED', 'FAILED')),
+      attempts INT NOT NULL DEFAULT 1,
+      last_error TEXT,
+      received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      processed_at TIMESTAMPTZ
+    );
   `);
 }
 

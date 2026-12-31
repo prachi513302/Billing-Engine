@@ -14,6 +14,7 @@ import { createRazorpayRouteController } from './razorpay-route.controller';
 export function createRazorpayRouteRouter(
   tokenService: TokenService,
   db: AuthDatabase,
+  options: { allowOwnerCreate?: boolean } = {},
 ): Router {
   const router = Router();
 
@@ -29,10 +30,9 @@ export function createRazorpayRouteRouter(
 
   
   // Create Razorpay Route linked account.
-  router.post(
-    '/linked-account',
-    asyncHandler(controller.createLinkedAccount),
-  );
+  if (options.allowOwnerCreate) {
+    router.post('/linked-account', asyncHandler(controller.createLinkedAccount));
+  }
 
   router.get(
   '/linked-account/status',

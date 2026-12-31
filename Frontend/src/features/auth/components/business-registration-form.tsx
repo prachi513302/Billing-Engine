@@ -10,15 +10,16 @@ import {
   Mail,
   Phone,
 } from 'lucide-react';
-import { useRegisterBusiness } from '../hooks/use-auth';
+import { useLogin, useRegisterBusiness } from '../hooks/use-auth';
 import { extractAuthError } from '../utils/auth.utils';
 import { businessRegisterFormSchema, zodErrorsToRecord } from '../validations/auth.schema';
 import { AuthInput } from './auth-input';
 import { PasswordInput } from './password-input';
 
-export function BusinessRegistrationForm() {
+export function BusinessRegistrationForm({ checkoutPath }: { checkoutPath?: string }) {
   const router = useRouter();
   const registerMutation = useRegisterBusiness();
+  const loginMutation = useLogin();
 
   const [businessName, setBusinessName] = useState('');
   const [businessEmail, setBusinessEmail] = useState('');
@@ -61,7 +62,21 @@ export function BusinessRegistrationForm() {
 
     try {
       await registerMutation.mutateAsync(parsed.data);
-      router.replace('/login?registered=business');
+      if (!checkoutPath) {
+        router.replace('/login?registered=business');
+        return;
+      }
+      // A plan was chosen: sign in and go straight to paying for it.
+      try {
+        await loginMutation.mutateAsync({
+          email: parsed.data.businessEmail,
+          password: parsed.data.password,
+          rememberMe: false,
+        });
+        router.replace(checkoutPath);
+      } catch {
+        router.replace(`/login?registered=business&next=${encodeURIComponent(checkoutPath)}`);
+      }
     } catch (err) {
       const { message, fieldErrors: serverFields } = extractAuthError(err);
       setFieldErrors(serverFields);

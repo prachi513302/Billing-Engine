@@ -18,19 +18,10 @@ export function createRazorpayRouteController(db: AuthDatabase) {
         });
       }
 
-      const validation = createLinkedAccountSchema.safeParse(req.body);
-
-      if (!validation.success) {
-        return res.status(400).json({
-          success: false,
-          message: 'Invalid linked account information',
-          errors: validation.error.flatten(),
-        });
-      }
-
+      // ZodError becomes a 422 with per-field messages in the error middleware.
       const result = await service.createLinkedAccount(
         businessId,
-        validation.data,
+        createLinkedAccountSchema.parse(req.body),
       );
 
       return res.status(201).json({
@@ -66,6 +57,7 @@ export function createRazorpayRouteController(db: AuthDatabase) {
           linkedAccountId: business.razorpayAccountId,
           accountStatus: business.razorpayAccountStatus,
           onboardingStatus: business.razorpayOnboardingStatus,
+          referenceId: business.razorpayReferenceId,
         },
       });
     },

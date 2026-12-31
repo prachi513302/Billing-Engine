@@ -22,6 +22,7 @@ import { BusinessProfile } from './BusinessProfile';
 import { BusinessStatusBadge } from './BusinessStatusBadge';
 import { BusinessStatusDialog } from './BusinessStatusDialog';
 import { RegistrationHistory } from './RegistrationHistory';
+import { RouteAccountPanel } from './RouteAccountPanel';
 import { SubscriptionOverview } from './SubscriptionOverview';
 
 export interface BusinessDetailsProps {
@@ -186,6 +187,8 @@ export function BusinessDetails({ businessId, isAuthorized }: BusinessDetailsPro
 
       {/* Sections */}
       <BusinessProfile business={business} />
+
+      <RouteAccountPanel businessId={businessId} isAuthorized={isAuthorized} />
 
       <SubscriptionOverview
         subscription={subscriptionQuery.data}

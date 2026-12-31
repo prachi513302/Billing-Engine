@@ -29,6 +29,7 @@ import {
   formatDisplayDate,
   formatMoney,
 } from './format';
+import { PurchaseHistory, PurchasePanel } from './PurchasePanel';
 
 export function GetStartedFlowView({ business }: { business: PublicBusinessProfile }) {
   const router = useRouter();
@@ -174,6 +175,8 @@ export function GetStartedFlowView({ business }: { business: PublicBusinessProfi
               </div>
             )}
           </div>
+
+          <PurchaseHistory slug={business.slug} />
 
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
@@ -398,15 +401,7 @@ export function GetStartedFlowView({ business }: { business: PublicBusinessProfi
             )
           ) : (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-brand-200 bg-brand-50/70 p-5 text-sm text-navy-800">
-                <p className="font-semibold text-navy-900">Selection Saved — Checkout Coming Next</p>
-                <p className="mt-1.5 leading-relaxed text-slate-600">
-                  Your account ({user?.email}) and selected{' '}
-                  {offering.type === 'SUBSCRIPTION' ? 'subscription plan' : 'one-time offering'} are
-                  ready. Online payment verification and invoice generation will be enabled once the
-                  payment gateway phase is connected.
-                </p>
-              </div>
+              <PurchasePanel slug={business.slug} offering={offering} />
               <div className="flex flex-col gap-3 sm:flex-row">
                 <Link
                   href={`/store/${business.slug}/contact`}

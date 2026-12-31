@@ -73,10 +73,10 @@ export function SubscriptionCard({
         </div>
 
         <Link
-          href="/pricing"
+          href="/dashboard/business/checkout"
           className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-2 text-xs font-semibold text-[#FFFFFF] hover:bg-[#1D4ED8] transition-colors shadow-sm w-fit"
         >
-          <span>Upgrade Plan</span>
+          <span>Buy or Renew</span>
           <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
         </Link>
       </div>
@@ -123,7 +123,7 @@ export function SubscriptionCard({
             Choose a BillSphere plan to unlock full billing automation and higher workspace limits.
           </p>
           <Link
-            href="/pricing"
+            href="/dashboard/business/checkout"
             className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2 text-xs font-semibold text-[#2563EB] hover:bg-[#DBEAFE] transition-colors"
           >
             <span>Explore Plans</span>

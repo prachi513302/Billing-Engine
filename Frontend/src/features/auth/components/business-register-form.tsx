@@ -45,6 +45,10 @@ export function BusinessRegisterForm({
       : `${formatPlanPrice(planInfo.monthlyPrice, planInfo.currency)} / month`
     : null;
 
+  const checkoutPath = normalizedSelected
+    ? `/dashboard/business/checkout?plan=${encodeURIComponent(normalizedSelected)}&billing=${effectiveCycle}`
+    : undefined;
+
   return (
     <div className="mx-auto w-full max-w-[500px] space-y-6">
       {/* Selected Plan banner (shown when navigated from Pricing) */}
@@ -94,12 +98,12 @@ export function BusinessRegisterForm({
 
         <div className="mb-6 border-t border-[#DBEAFE]" />
 
-        <BusinessRegistrationForm />
+        <BusinessRegistrationForm checkoutPath={checkoutPath} />
 
         <p className="mt-6 text-center text-sm text-[#000000]">
           Already have an account?{' '}
           <Link
-            href="/login"
+            href={checkoutPath ? `/login?next=${encodeURIComponent(checkoutPath)}` : '/login'}
             className="font-semibold text-[#2563EB] hover:text-[#1D4ED8] transition-colors"
           >
             Sign In

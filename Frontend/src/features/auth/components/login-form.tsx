@@ -102,7 +102,13 @@ export function LoginForm() {
 
     try {
       const session = await loginMutation.mutateAsync(parsed.data);
-      router.replace(getDashboardPathForAccountType(session.user.accountType));
+      // Only the checkout page may be requested, and only by a business account.
+      const next = searchParams.get('next');
+      router.replace(
+        session.user.accountType === 'BUSINESS' && next?.startsWith('/dashboard/business/checkout')
+          ? next
+          : getDashboardPathForAccountType(session.user.accountType),
+      );
     } catch (err) {
       const { message, fieldErrors: serverFields } = extractAuthError(err);
       setFieldErrors(serverFields);

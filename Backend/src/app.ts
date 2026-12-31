@@ -111,6 +111,17 @@ import {
   createStorefrontService,
 } from './modules/storefront/storefront.service';
 import { createRazorpayRouteRouter } from './modules/razorpay-route/razorpay-route.routes';
+import { createCheckoutRepository } from './modules/checkout/checkout.repository';
+import {
+  createBusinessCustomersRouter,
+  createPurchaseCheckoutRouter,
+  createRouteAccountRouter,
+  createSubscriptionCheckoutRouter,
+  createWebhookRouter,
+} from './modules/checkout/checkout.routes';
+import { createWebhookService } from './modules/checkout/checkout.service';
+import { createPurchaseCheckoutService } from './modules/checkout/purchase-checkout.service';
+import { createSubscriptionCheckoutService } from './modules/checkout/subscription-checkout.service';
 
 export interface CreateAppOptions {
   database?: AuthDatabase;
@@ -121,6 +132,8 @@ export interface CreateAppOptions {
   adminPlansService?: AdminPlansService;
   adminNotificationsService?: AdminNotificationsService;
   subscriptionService?: SubscriptionService;
+  /** Off by default: only an admin sets a business's Linked Account. */
+  razorpayOwnerOnboarding?: boolean;
   invoiceService?: InvoiceService;
   reportService?: ReportService;
   settingsService?: SettingsService;
@@ -184,6 +197,12 @@ export function createApp(options: CreateAppOptions = {}): Application {
     );
   }
 
+  // Webhook signatures are computed over the exact bytes, so this must come before the JSON parser.
+  app.use(
+    ['/api/webhooks/razorpay', '/api/v1/webhooks/razorpay'],
+    express.raw({ type: () => true, limit: '1mb' }),
+  );
+
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   app.use(cookieParser());
@@ -219,9 +238,11 @@ export function createApp(options: CreateAppOptions = {}): Application {
   const razorpayRouteRouter = createRazorpayRouteRouter(
     tokenService,
     db,
+    { allowOwnerCreate: options.razorpayOwnerOnboarding },
   );
 
   app.use('/api/business/razorpay', razorpayRouteRouter);
+  app.use('/api/v1/business/razorpay', razorpayRouteRouter);
 
   const authService = createAuthService(db, passwordService, tokenService);
   const invitationService = createInvitationService(db, emailService);
@@ -349,6 +370,44 @@ export function createApp(options: CreateAppOptions = {}): Application {
 
   app.use('/api/admin/subscriptions', subscriptionRouter);
   app.use('/api/v1/admin/subscriptions', subscriptionRouter);
+
+  // Razorpay Checkout, Business -> Admin: a business pays for a BillSphere plan.
+  const checkoutRepository = createCheckoutRepository(pgPool);
+  const subscriptionCheckout = createSubscriptionCheckoutService(
+    checkoutRepository,
+    subscriptionService,
+  );
+  const subscriptionCheckoutRouter = createSubscriptionCheckoutRouter(
+    subscriptionCheckout,
+    tokenService,
+    db,
+  );
+
+  app.use('/api/business/checkout', subscriptionCheckoutRouter);
+  app.use('/api/v1/business/checkout', subscriptionCheckoutRouter);
+
+  // Razorpay Checkout, Customer -> Business, settled only through Route.
+  const purchaseCheckout = createPurchaseCheckoutService(
+    checkoutRepository,
+    createStorefrontRepository(pgPool),
+  );
+  const purchaseRouter = createPurchaseCheckoutRouter(purchaseCheckout, tokenService);
+  app.use('/api/store/:slug/checkout', purchaseRouter);
+  app.use('/api/v1/store/:slug/checkout', purchaseRouter);
+
+  const businessCustomersRouter = createBusinessCustomersRouter(purchaseCheckout, tokenService, db);
+  app.use('/api/business/customers', businessCustomersRouter);
+  app.use('/api/v1/business/customers', businessCustomersRouter);
+
+  const routeAccountRouter = createRouteAccountRouter(purchaseCheckout, tokenService);
+  app.use('/api/admin/route-accounts', routeAccountRouter);
+  app.use('/api/v1/admin/route-accounts', routeAccountRouter);
+
+  const webhookRouter = createWebhookRouter(
+    createWebhookService(checkoutRepository, subscriptionCheckout, purchaseCheckout),
+  );
+  app.use('/api/webhooks/razorpay', webhookRouter);
+  app.use('/api/v1/webhooks/razorpay', webhookRouter);
 
   // Super Admin Platform Invoice & Credit Note Management API
   const invoiceService =

@@ -1,8 +1,45 @@
-
 import { createHash } from 'node:crypto';
 import type { AuthDatabase } from '../../config/database';
-import { razorpay } from '../../config/razorpay';
+import { logger } from '../../config/logger';
+import { getRazorpayClient } from '../../config/razorpay';
+import {
+  AppError,
+  ConflictError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from '../../utils/app-error';
 import type { CreateLinkedAccountInput } from './razorpay-route.validation';
+
+/** Error shape thrown by the Razorpay SDK. Network failures do not have it. */
+interface RazorpayFailure {
+  statusCode?: number;
+  error?: { code?: string; description?: string; reason?: string; field?: string };
+}
+
+function describeFailure(error: unknown) {
+  const failure = (error ?? {}) as RazorpayFailure;
+
+  return {
+    statusCode: failure.statusCode,
+    code: failure.error?.code,
+    reason: failure.error?.reason,
+    field: failure.error?.field,
+    description:
+      failure.error?.description ??
+      (error instanceof Error ? error.message : undefined),
+  };
+}
+
+/**
+ * True only when Razorpay answered that it did not create the account.
+ * "Already exists" means an account is there, so it must be reconciled.
+ */
+function isDefinitiveRejection(failure: ReturnType<typeof describeFailure>) {
+  return (
+    [400, 401, 403].includes(failure.statusCode ?? 0) &&
+    !/already exists/i.test(failure.description ?? '')
+  );
+}
 
 export function createRazorpayRouteService(db: AuthDatabase) {
   return {
@@ -16,13 +53,14 @@ export function createRazorpayRouteService(db: AuthDatabase) {
       });
 
       if (!business) {
-        throw new Error('Business not found');
+        throw new NotFoundError('Business not found', 'BUSINESS_NOT_FOUND');
       }
 
       // 2. Prevent duplicate linked-account creation.
       if (business.razorpayAccountId) {
-        throw new Error(
+        throw new ConflictError(
           'This business already has a Razorpay linked account.',
+          'LINKED_ACCOUNT_EXISTS',
         );
       }
 
@@ -36,7 +74,7 @@ export function createRazorpayRouteService(db: AuthDatabase) {
       const phone = String(business.phone ?? '').replace(/\D/g, '');
 
       if (phone.length < 8 || phone.length > 15) {
-        throw new Error(
+        throw new UnprocessableEntityError(
           'Business phone number must contain 8 to 15 digits.',
         );
       }
@@ -53,7 +91,7 @@ export function createRazorpayRouteService(db: AuthDatabase) {
         !business.state ||
         !country
       ) {
-        throw new Error(
+        throw new UnprocessableEntityError(
           'Business contact or address details are incomplete.',
         );
       }
@@ -61,29 +99,49 @@ export function createRazorpayRouteService(db: AuthDatabase) {
       const state = business.state.trim();
 
       if (state.length < 2 || state.length > 32) {
-        throw new Error(
+        throw new UnprocessableEntityError(
           'State must contain between 2 and 32 characters.',
         );
       }
 
       if (country === 'IN' && !/^\d{6}$/.test(input.postalCode)) {
-        throw new Error(
+        throw new UnprocessableEntityError(
           'Indian PIN code must contain exactly 6 digits.',
         );
       }
 
+      // Fails here, before the claim, when Razorpay is not configured.
+      const razorpay = getRazorpayClient();
+
       // 6. Atomically claim linked-account creation.
       const claimed = await db.business.claimRazorpayRouteCreation({
         where: { id: businessId },
+        data: { razorpayReferenceId: referenceId },
       });
 
       if (!claimed) {
-        throw new Error(
+        throw new ConflictError(
           'Linked account already exists, is being created, or requires reconciliation.',
+          'LINKED_ACCOUNT_NOT_CLAIMABLE',
         );
       }
 
-      // 7. Create the Razorpay linked account.
+      const saveState = (
+        razorpayOnboardingStatus: string,
+        razorpayAccountId: string | null = null,
+        razorpayAccountStatus: string | null = null,
+      ) =>
+        db.business.updateRazorpayRoute({
+          where: { id: businessId },
+          data: {
+            razorpayAccountId,
+            razorpayAccountStatus,
+            razorpayOnboardingStatus,
+            razorpayReferenceId: referenceId,
+          },
+        });
+
+      // 7. Create the Razorpay linked account. Never retried automatically.
       let account;
 
       try {
@@ -115,59 +173,66 @@ export function createRazorpayRouteService(db: AuthDatabase) {
           },
         });
       } catch (error) {
-        console.error(
-          'Razorpay linked account creation failed or has an unknown outcome.',
-          {
-            businessId,
-            referenceId,
-            error,
-          },
+        const failure = describeFailure(error);
+        const rejected = isDefinitiveRejection(failure);
+
+        logger.error(
+          { businessId, referenceId, ...failure },
+          rejected
+            ? 'Razorpay rejected linked account creation.'
+            : 'Razorpay linked account creation has an unknown outcome.',
         );
 
         try {
-          await db.business.updateRazorpayRoute({
-            where: { id: businessId },
-            data: {
-              razorpayAccountId: null,
-              razorpayAccountStatus: null,
-              razorpayOnboardingStatus: 'REQUIRES_RECONCILIATION',
-            },
-          });
+          await saveState(rejected ? 'NOT_STARTED' : 'REQUIRES_RECONCILIATION');
         } catch (databaseError) {
-          console.error(
+          // The row stays CREATING, which also blocks further attempts.
+          logger.error(
+            { businessId, referenceId, err: databaseError },
             'Could not update linked account recovery status.',
-            databaseError,
           );
         }
 
-        throw new Error(
-          'Linked account creation could not be confirmed. Please contact support before retrying.',
+        // Only a 400 describes the submitted details; 401/403 are our own setup.
+        if (rejected && failure.statusCode === 400) {
+          throw new UnprocessableEntityError(
+            `Razorpay rejected the details: ${failure.description ?? 'invalid request'}`,
+            'RAZORPAY_REJECTED',
+          );
+        }
+
+        if (rejected) {
+          throw new AppError(
+            502,
+            'Online payment onboarding is unavailable right now. Please contact support.',
+            'RAZORPAY_UNAVAILABLE',
+          );
+        }
+
+        throw new AppError(
+          502,
+          `Linked account creation could not be confirmed. Please contact support with reference ${referenceId} before retrying.`,
+          'LINKED_ACCOUNT_UNCONFIRMED',
         );
       }
 
-      // 8. Save the created account in PostgreSQL.
+      // 8. Save the created account. Retrying this local write is safe.
       try {
-        await db.business.updateRazorpayRoute({
-          where: { id: businessId },
-          data: {
-            razorpayAccountId: account.id,
-            razorpayAccountStatus: account.status,
-            razorpayOnboardingStatus: 'PENDING',
-          },
-        });
+        try {
+          await saveState('PENDING', account.id, account.status);
+        } catch {
+          await saveState('PENDING', account.id, account.status);
+        }
       } catch (error) {
-        console.error(
+        logger.error(
+          { businessId, referenceId, razorpayAccountId: account.id, err: error },
           'Razorpay account created, but database update failed.',
-          {
-            businessId,
-            referenceId,
-            razorpayAccountId: account.id,
-            error,
-          },
         );
 
-        throw new Error(
-          'Linked account was created in Razorpay but could not be saved locally. Please contact support.',
+        throw new AppError(
+          500,
+          `Linked account was created in Razorpay but could not be saved locally. Please contact support with reference ${referenceId}.`,
+          'LINKED_ACCOUNT_NOT_SAVED',
         );
       }
 

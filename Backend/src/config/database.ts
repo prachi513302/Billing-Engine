@@ -181,8 +181,12 @@ export function createInMemoryDatabase(): AuthDatabase {
      updateRazorpayRoute: async ({ where, data }) => {
   const existing = businesses.get(where.id);
 
-  if (!existing) {
-    throw new Error('Business not found');
+  if (
+    !existing ||
+    (existing.razorpayAccountId &&
+      existing.razorpayAccountId !== data.razorpayAccountId)
+  ) {
+    throw new Error('Business not found or already linked to another account');
   }
 
   const updated = {
@@ -279,6 +283,7 @@ export function createInMemoryDatabase(): AuthDatabase {
           razorpayAccountId: null,
           razorpayAccountStatus: null,
           razorpayOnboardingStatus: 'NOT_STARTED',
+          razorpayReferenceId: null,
 
           isPublicWebsiteEnabled: data.isPublicWebsiteEnabled ?? true,
           logoUrl: data.logoUrl ?? null,

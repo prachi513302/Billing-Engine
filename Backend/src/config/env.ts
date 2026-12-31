@@ -15,6 +15,11 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  // Customer payments stay off until Razorpay has enabled Route on the account.
+  RAZORPAY_ROUTE_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
 
   REDIS_URL: z.string().default('redis://localhost:6379'),
   ENABLE_REDIS: z
